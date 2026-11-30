@@ -25,7 +25,17 @@ const CLES_QUITTANCIO = [
   { nom: 'quittancio_secret', libelle: 'Secret partagé avec Quittancio', exemple: '32 caractères au moins' },
 ];
 
-interface SuiviQuittancio { comptes_relies: number; envois: Record<string, number>; derniers: { id: string; statut: string; resultat: string | null; tentatives: number; echecs: number; cree_le: string; note: string | null }[] }
+interface SuiviQuittancio {
+  comptes_relies: number; envois: Record<string, number>; pdf_max_octets?: number;
+  compteurs?: { recus: number; deja_recus: number; refuses: number; essais: number; inconnus: number; abandonnes: number; en_attente: number; trop_lourds: number };
+  a_renvoyer?: { id: string; motif: string | null; octets: number | null; termine_le: string | null; relances: number; note: string | null }[];
+  derniers: { id: string; statut: string; resultat: string | null; motif?: string | null; octets?: number | null; essai?: boolean; tentatives: number; echecs: number; cree_le: string; note: string | null }[];
+}
+const MOTIFS_QUITTANCIO: Record<string, string> = {
+  pdf_trop_lourd: 'PDF trop lourd', inconnu: 'Compte inconnu de Quittancio', echec: 'Échecs techniques répétés', format: 'Message refusé (format)', refus_taille: 'Refusé par Quittancio (trop lourd)',
+  pdf_vide: 'PDF vide', pdf_illisible: 'PDF illisible', empreinte: 'Empreinte différente', sans_document: 'Pas d’exemplaire signé', liaison_retiree: 'Liaison retirée',
+};
+const enMo = (octets: number) => `${(octets / 1048576).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Mo`;
 
 const CLES_COURRIEL = [
   { nom: 'smtp_utilisateur', libelle: 'Adresse de la boîte d’envoi', exemple: 'bonjour@constatio.fr', lisible: true },
@@ -56,6 +66,7 @@ export function AdminReglages() {
   const quittancio = useDonnee(() => appel<SuiviQuittancio>('admin_quittancio'));
   const admins = useDonnee(() => appel<{ email: string; role: string; depuis: string }[]>('admin_administrateurs'));
   const [saisie, setSaisie] = useState('');
+  const [limite, setLimite] = useState('');
   const [email, setEmail] = useState('');
   const [nouveauRole, setNouveauRole] = useState('admin');
   const [retour, setRetour] = useState<{ ton: 'succes' | 'erreur'; texte: string } | null>(null);
@@ -134,11 +145,51 @@ export function AdminReglages() {
         </div>
         {quittancio.erreur && <Alerte>{quittancio.erreur}</Alerte>}
         {quittancio.donnee && (
-          <div className="flex flex-col gap-2 border-t border-trait pt-3 text-sm" data-testid="suivi-quittancio">
-            <p className="font-semibold">{quittancio.donnee.comptes_relies} compte{quittancio.donnee.comptes_relies > 1 ? 's' : ''} relié{quittancio.donnee.comptes_relies > 1 ? 's' : ''} · en attente : {quittancio.donnee.envois.attente ?? 0} · envoyés : {quittancio.donnee.envois.envoye ?? 0} · abandonnés : {quittancio.donnee.envois.abandonne ?? 0}</p>
-            <ul className="flex flex-col divide-y divide-trait">
+          <div className="flex flex-col gap-3 border-t border-trait pt-3 text-sm" data-testid="suivi-quittancio">
+            <p className="font-semibold">{quittancio.donnee.comptes_relies} compte{quittancio.donnee.comptes_relies > 1 ? 's' : ''} relié{quittancio.donnee.comptes_relies > 1 ? 's' : ''}</p>
+            {/* Des nombres seulement : ni adresse, ni nom, ni contenu d'état des lieux. */}
+            {quittancio.donnee.compteurs ? (
+              <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="compteurs-quittancio">
+                {([['Reçus', quittancio.donnee.compteurs.recus + quittancio.donnee.compteurs.deja_recus], ['Refusés', quittancio.donnee.compteurs.refuses], ['Inconnus', quittancio.donnee.compteurs.inconnus], ['Abandonnés', quittancio.donnee.compteurs.abandonnes],
+                  ['En attente', quittancio.donnee.compteurs.en_attente], ['Essais (mode test)', quittancio.donnee.compteurs.essais], ['Déjà reçus', quittancio.donnee.compteurs.deja_recus], ['PDF trop lourds', quittancio.donnee.compteurs.trop_lourds]] as [string, number][]).map(([libelle, n]) => (
+                  <div key={libelle} className="rounded-lg bg-creux px-3 py-2"><dt className="text-discret">{libelle}</dt><dd className="font-titre text-xl font-bold tabular-nums">{n}</dd></div>
+                ))}
+              </dl>
+            ) : <p>En attente : {quittancio.donnee.envois.attente ?? 0} · envoyés : {quittancio.donnee.envois.envoye ?? 0} · abandonnés : {quittancio.donnee.envois.abandonne ?? 0}</p>}
+            <p className="max-w-[65ch] text-discret">« Reçus » compte aussi les documents que Quittancio avait déjà. « Inconnus » : Quittancio ne rattache pas encore l’envoi à un compte relié ; il est réessayé pendant quatorze jours.</p>
+
+            {quittancio.donnee.pdf_max_octets !== undefined && role === 'superadmin' && (
+              <form className="flex flex-wrap items-end gap-3 border-t border-trait pt-3" data-testid="limite-quittancio"
+                onSubmit={(e) => { e.preventDefault(); const mo = Number(limite.replace(',', '.')); void agir(() => appel('admin_quittancio_limite', { p_mo: mo }), `Taille maximale du PDF : ${limite.replace('.', ',')} Mo.`).then(() => setLimite('')); }}>
+                <div className="min-w-[14rem] flex-1">
+                  <Champ id="quittancio-limite" libelle="Taille maximale du PDF envoyé (Mo)" inputMode="decimal" value={limite} onChange={(e) => setLimite(e.target.value)} placeholder={(quittancio.donnee.pdf_max_octets / 1048576).toLocaleString('fr-FR', { maximumFractionDigits: 1 })}
+                    aide={`Actuellement ${enMo(quittancio.donnee.pdf_max_octets)}. Quittancio accepte 2 Mo : ne relevez cette limite que s’il a relevé la sienne.`} />
+                </div>
+                <Bouton type="submit" className="!w-auto px-5" disabled={!/^\d{1,2}([.,]\d)?$/.test(limite.trim())}>Régler</Bouton>
+              </form>
+            )}
+
+            {(quittancio.donnee.a_renvoyer?.length ?? 0) > 0 && (
+              <div className="flex flex-col gap-2 border-t border-trait pt-3" data-testid="a-renvoyer-quittancio">
+                <p className="font-semibold">Envois arrêtés, à relancer après réglage</p>
+                <ul className="flex flex-col divide-y divide-trait">
+                  {quittancio.donnee.a_renvoyer!.map((e) => (
+                    <li key={e.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                      <span>
+                        <span className="font-semibold">{MOTIFS_QUITTANCIO[e.motif ?? ''] ?? 'Arrêté'}{e.octets ? ` · ${enMo(e.octets)}` : ''}</span>
+                        <span className="block text-discret">{e.termine_le ? `Arrêté le ${jour(e.termine_le)}` : ''}{e.relances ? ` · déjà relancé ${e.relances} fois` : ''}</span>
+                      </span>
+                      <button type="button" className="font-semibold text-marque underline underline-offset-4" onClick={() => void agir(() => appel('admin_quittancio_renvoyer', { p_envoi: e.id }), 'Envoi relancé : il repart dans les minutes qui viennent.')}>Renvoyer</button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="max-w-[65ch] text-discret">Un PDF trop lourd repart une fois la limite relevée ci-dessus. Le message garde son identifiant : Quittancio ne reçoit jamais deux fois le même document.</p>
+              </div>
+            )}
+
+            <ul className="flex flex-col divide-y divide-trait border-t border-trait">
               {quittancio.donnee.derniers.slice(0, 10).map((e) => (
-                <li key={e.id} className="py-1.5">{jour(e.cree_le)} · {e.statut === 'envoye' ? `envoyé (${e.resultat})` : e.statut === 'attente' ? 'en attente' : 'abandonné'}{e.note ? ` · ${e.note}` : ''}</li>
+                <li key={e.id} className="py-1.5">{jour(e.cree_le)} · {e.statut === 'envoye' ? `envoyé (${e.resultat})` : e.statut === 'attente' ? 'en attente' : 'abandonné'}{e.essai ? ' · essai' : ''}{e.octets ? ` · ${enMo(e.octets)}` : ''}{e.note ? ` · ${e.note}` : ''}</li>
               ))}
             </ul>
           </div>

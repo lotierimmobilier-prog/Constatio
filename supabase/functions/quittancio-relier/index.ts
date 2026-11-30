@@ -1,5 +1,7 @@
 // Relier le compte Constatio à Quittancio (gestion locative), avec le code à usage unique donné par Quittancio.
-//   { code: 'K3M9Z-BXD4T' }   avec la session du titulaire du compte (JWT vérifié par Supabase)
+//   { code: 'K3M9Z-BXD4T', organisation_id? }   avec la session du titulaire du compte (JWT vérifié par Supabase)
+// « organisation_id » : le compte à relier, quand le titulaire en a plusieurs. Sans lui, son seul compte ; s'il en a
+// plusieurs et n'a pas choisi, rien n'est tenté (motif « choisir ») : on ne devine pas quel compte relier.
 // Réponses (toujours 200 pour un résultat de métier ; le navigateur affiche « message ») :
 //   { statut: 'ok', compte }      relié : « Relié à <nom du compte Quittancio> » ;
 //   { statut: 'refuse' }          code inconnu, expiré ou déjà utilisé ;
@@ -12,7 +14,7 @@
 // Pas encore déployée. Déploiement (par le propriétaire) : supabase functions deploy quittancio-relier
 // Variables fournies par Supabase : SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY. SITE_URL pour le CORS.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { adresseBase, construireDemandeLiaison, lireReponseLiaison, MESSAGES_LIAISON, normaliserCode, poster } from '../_partage/quittancio.ts';
+import { adresseBase, choisirCompte, construireDemandeLiaison, lireReponseLiaison, MESSAGES_LIAISON, normaliserCode, poster } from '../_partage/quittancio.ts';
 
 const ORIGINE = Deno.env.get('SITE_URL') ?? 'https://constatio.fr';
 const ENTETES = {
@@ -43,9 +45,14 @@ Deno.serve(async (requete) => {
     if (!user.email || !user.email_confirmed_at) return json(200, { statut: 'erreur', motif: 'email', message: 'Confirmez d’abord l’adresse e-mail de votre compte (lien reçu à l’inscription).' });
 
     // Le titulaire seulement : un collaborateur ou un administrateur d'équipe ne relie pas le compte.
-    const membres = lu(await service.from('organisation_membres').select('organisation_id').eq('user_id', user.id).eq('role', 'proprietaire').order('created_at').limit(1)) ?? [];
-    const organisation = (membres[0] as { organisation_id: string } | undefined)?.organisation_id;
-    if (!organisation) return json(200, { statut: 'erreur', motif: 'titulaire', message: 'Seul le titulaire du compte peut le relier à Quittancio.' });
+    const membres = (lu(await service.from('organisation_membres').select('organisation_id').eq('user_id', user.id).eq('role', 'proprietaire').order('created_at')) ?? []) as { organisation_id: string }[];
+    const demande = (corps as { organisation_id?: unknown }).organisation_id;
+    if (demande !== undefined && demande !== null && (typeof demande !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(demande))) return json(200, { statut: 'erreur', motif: 'compte', message: 'Compte à relier non reconnu.' });
+    const choix = choisirCompte(membres.map((m) => m.organisation_id), demande);
+    if (!choix.ok) return json(200, { statut: 'erreur', motif: choix.motif, message: choix.motif === 'choisir'
+      ? 'Vous êtes titulaire de plusieurs comptes : choisissez celui à relier à Quittancio.'
+      : 'Seul le titulaire du compte peut le relier à Quittancio.' });
+    const organisation = choix.organisation;
     const deja = lu(await service.from('liaison_quittancio').select('nom_compte').eq('organisation_id', organisation).maybeSingle());
     if (deja) return json(200, { statut: 'erreur', motif: 'deja_reliee', message: `Ce compte est déjà relié à ${deja.nom_compte}. Déliez-le d’abord pour en choisir un autre.` });
 
@@ -53,9 +60,9 @@ Deno.serve(async (requete) => {
     const base = adresseBase(cles.url);
     if (!base || !cles.secret) return json(200, { statut: 'erreur', motif: 'non_regle', message: 'La liaison avec Quittancio n’est pas encore activée. Réessayez plus tard.' });
 
-    const demande = construireDemandeLiaison({ code, compte: { id: organisation, email: user.email } });
-    if (!demande) return json(200, { statut: 'erreur', motif: 'code', message: 'Le code se compose de dix caractères, par exemple K3M9Z-BXD4T.' });
-    const reponse = await poster(base, 'relier', cles.secret, demande.corps);
+    const message = construireDemandeLiaison({ code, compte: { id: organisation, email: user.email } });
+    if (!message) return json(200, { statut: 'erreur', motif: 'code', message: 'Le code se compose de dix caractères, par exemple K3M9Z-BXD4T.' });
+    const reponse = await poster(base, 'relier', cles.secret, message.corps);
     const issue = lireReponseLiaison(reponse.http, reponse.corps);
 
     if (issue.issue === 'ok') {
