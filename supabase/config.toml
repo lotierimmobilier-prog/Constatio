@@ -447,3 +447,6 @@ verify_jwt = false
 # Relier le compte : la session du titulaire est vérifiée par Supabase (et de nouveau dans la fonction).
 [functions.quittancio-relier]
 verify_jwt = true
+# Envoi des états des lieux signés vers Signabail : appelée par la base (secret « x-releve »).
+[functions.signabail-envoi]
+verify_jwt = false

@@ -15,3 +15,4 @@ for f in migrations/*.sql; do
 done
 psql -U postgres -d "$DB" < tests/01_regles.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'
 psql -U postgres -d "$DB" < tests/02_quittancio.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'
+psql -U postgres -d "$DB" < tests/03_signabail_retour.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'

@@ -50,6 +50,8 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
        insert into public.edl_parties (edl_id, role, civilite, prenom, nom, ordre) values ('${edl}', 'locataire', 'M.', 'Hugo', 'ZZREC Marty', 1);
        update public.edl_parties set email = case role when 'locataire' then 'hugo.marty@constatio.test' else 'bailleur.vidal@constatio.test' end where edl_id = '${edl}';
        insert into public.edl_cles (edl_id, nature, nombre, destination) values ('${edl}', 'cle', 1, 'Porte du garage');
+       update public.organisations set signabail_compte_id = 'ws_zzrec_${edl}' where id = '${org}';
+       update public.edl set signabail_bail_id = 'bail_zzrec_1' where id = '${edl}';
        delete from public.credit_lots where organisation_id = '${org}';
        insert into public.credit_lots (organisation_id, origine, quantite, restant, expire_le) values ('${org}', 'geste_commercial', 1, 1, now() + interval '1 year');`);
   await photoTrousseau(page, edl);
@@ -248,6 +250,8 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   await p3.reload();
   await expect(p3.getByTestId('ma-reserve')).toContainText('Acceptée');
   await expect(p3.getByTestId('ma-reserve')).toContainText('Constaté sur place le lendemain.');
+  // L'annexe reprend les photos : on attend qu'elles soient arrivées sur la page avant de la demander.
+  await expect.poll(() => p3.getByTestId('ma-reserve').locator('img').first().evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), { timeout: 10_000 }).toBe(true);
   const annexeLocataire = p3.waitForEvent('download');
   await p3.getByTestId('annexe-reserves').click();
   const fichierLocataire = join(dossier, 'annexe-locataire.pdf');
@@ -267,4 +271,54 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   if (captures) await page.screenshot({ path: `${captures}/30-remettre-document.png`, fullPage: true });
   await chezLui.close();
   expect(sql(`select string_agg(evenement, ',' order by id) from public.edl_journal where edl_id = '${edl}' and evenement like 'reserve%'`)).toBe('reserves_lien_cree,reserve_deposee,reserve_repondue,reserves_lien_cree');
+
+  // ── Retour vers Signabail : l'état des lieux né d'un bail repart vers ce bail ───────────────
+  // La signature l'a mis en file ; un faux Signabail, tenu par ce test, reçoit le message.
+  expect(sql(`select statut || ' ' || bail_id || ' ' || message_id from public.signabail_envois where edl_id = '${edl}'`)).toBe(`attente bail_zzrec_1 constatio-edl-signe-${edl}`);
+  const { createServer } = await import('node:http');
+  const { createHmac } = await import('node:crypto');
+  const recus: { signature: string; corps: string }[] = [];
+  const fauxSignabail = createServer((q, rep) => {
+    let corps = '';
+    q.on('data', (d) => { corps += d; });
+    q.on('end', () => { recus.push({ signature: String(q.headers['x-partenaire-signature'] ?? ''), corps }); rep.setHeader('Content-Type', 'application/json'); rep.end(JSON.stringify({ statut: JSON.parse(corps).test ? 'ignore' : 'recu' })); });
+  });
+  await new Promise<void>((ok) => fauxSignabail.listen(54396, '127.0.0.1', ok));
+  const SECRET_S = 'ZZRECretour0123456789abcdefghijklmnop';
+  const vider = async () => (await fetch('http://127.0.0.1:54321/functions/v1/signabail-envoi', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-releve': sql('select public.cle_releve()') }, body: '{"action":"expedier"}' })).json();
+  try {
+    expect((await fetch('http://127.0.0.1:54321/functions/v1/signabail-envoi', { method: 'POST', headers: { 'x-releve': 'faux' }, body: '{}' })).status).toBe(401);
+    // Sans secret partagé : la file attend, sans consommer d'essai.
+    sql(`delete from public.signabail_envois where edl_id <> '${edl}'; delete from private.cles_service where nom = 'signabail_secret'; update public.parametres set valeur = '"http://127.0.0.1:54396/api/constatio/edl"' where cle = 'signabail_reception_url'`);
+    expect(await vider()).toMatchObject({ statut: 'ok', en_attente: 1, motif: 'signabail_non_regle' });
+    expect(sql(`select tentatives from public.signabail_envois where edl_id = '${edl}'`)).toBe('0');
+    // Mode test : le message part marqué « test », Signabail le contrôle et ne range rien.
+    sql(`insert into private.cles_service (nom, valeur) values ('signabail_secret', '${SECRET_S}') on conflict (nom) do update set valeur = excluded.valeur`);
+    expect(await vider()).toMatchObject({ statut: 'ok', traites: 1, essais: 1, envoyes: 0 });
+    const valide = (m: { signature: string; corps: string }) => { const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(m.signature) ?? []; return !!t && createHmac('sha256', SECRET_S).update(`${t}.${m.corps}`).digest('hex') === v1; };
+    expect(valide(recus[0])).toBe(true);
+    const essai = JSON.parse(recus[0].corps);
+    expect(essai).toMatchObject({ id: `constatio-edl-signe-${edl}`, source: 'constatio', type: 'edl.signe', test: true, compte: { id: `ws_zzrec_${edl}` }, bail: { id: 'bail_zzrec_1' }, edl: { id: edl, type: 'entree' } });
+    expect(sql(`select statut || ' ' || resultat from public.signabail_envois where edl_id = '${edl}'`)).toBe('envoye ignore');
+    // Ni nom, ni adresse, ni e-mail dans le message.
+    for (const interdit of ['Marty', 'Vidal', 'rue de la Signature', '@']) expect(recus[0].corps, interdit).not.toContain(interdit);
+    // Mode réel : même identifiant, et l'adresse donnée sert bien l'exemplaire signé, à l'empreinte annoncée.
+    sql(`update public.parametres set valeur = 'false' where cle = 'mode_test'; update public.signabail_envois set statut = 'attente', resultat = null, termine_le = null, prochain_essai = now() where edl_id = '${edl}'`);
+    expect(await vider()).toMatchObject({ traites: 1, envoyes: 1, essais: 0 });
+    const reel = JSON.parse(recus[1].corps);
+    expect(reel).toMatchObject({ id: `constatio-edl-signe-${edl}`, test: false });
+    expect(valide(recus[1])).toBe(true);
+    const telecharge = Buffer.from(await (await fetch(reel.document.url)).arrayBuffer());
+    expect(telecharge.subarray(0, 5).toString()).toBe('%PDF-');
+    const { createHash } = await import('node:crypto');
+    expect(createHash('sha256').update(telecharge).digest('hex')).toBe(reel.document.sha256);
+    expect(reel.document.sha256).toBe(sql(`select pdf_signe_sha256 from public.edl where id = '${edl}'`));
+    expect(sql(`select statut || ' ' || resultat from public.signabail_envois where edl_id = '${edl}'`)).toBe('envoye recu');
+    expect(sql(`select count(*) from public.edl_journal where edl_id = '${edl}' and evenement = 'signabail_envoye'`)).toBe('2');
+    expect(await vider()).toMatchObject({ traites: 0 });
+  } finally {
+    sql(`update public.parametres set valeur = 'true' where cle = 'mode_test'; update public.parametres set valeur = '"https://signabail.fr/api/constatio/edl"' where cle = 'signabail_reception_url';
+         delete from private.cles_service where nom = 'signabail_secret'; delete from public.signabail_envois where edl_id = '${edl}';`);
+    await new Promise<void>((ok) => fauxSignabail.close(() => ok()));
+  }
 });
