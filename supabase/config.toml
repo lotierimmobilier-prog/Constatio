@@ -442,3 +442,8 @@ verify_jwt = false
 verify_jwt = false
 [functions.courriel]
 verify_jwt = false
+[functions.quittancio]
+verify_jwt = false
+# Relier le compte : la session du titulaire est vérifiée par Supabase (et de nouveau dans la fonction).
+[functions.quittancio-relier]
+verify_jwt = true

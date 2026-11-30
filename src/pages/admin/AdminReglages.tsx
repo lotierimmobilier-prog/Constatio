@@ -20,6 +20,13 @@ const CLES_DOCUSEAL = [
   { nom: 'docuseal_url', libelle: 'Adresse de l’API (facultatif)', exemple: 'https://api.docuseal.eu' },
 ];
 
+const CLES_QUITTANCIO = [
+  { nom: 'quittancio_url', libelle: 'Adresse de liaison de Quittancio', exemple: 'https://quittancio.fr/api/liaison', lisible: true },
+  { nom: 'quittancio_secret', libelle: 'Secret partagé avec Quittancio', exemple: '32 caractères au moins' },
+];
+
+interface SuiviQuittancio { comptes_relies: number; envois: Record<string, number>; derniers: { id: string; statut: string; resultat: string | null; tentatives: number; echecs: number; cree_le: string; note: string | null }[] }
+
 const CLES_COURRIEL = [
   { nom: 'smtp_utilisateur', libelle: 'Adresse de la boîte d’envoi', exemple: 'bonjour@constatio.fr', lisible: true },
   { nom: 'smtp_mot_de_passe', libelle: 'Mot de passe de cette boîte', exemple: 'Mot de passe' },
@@ -46,6 +53,7 @@ export function AdminReglages() {
   const role = useRoleAdmin();
   const test = useDonnee(async () => (await supabase.from('parametres').select('valeur').eq('cle', 'mode_test').single()).data?.valeur === true);
   const cles = useDonnee(() => appel<{ nom: string; fin: string; updated_at: string }[]>('admin_cles'));
+  const quittancio = useDonnee(() => appel<SuiviQuittancio>('admin_quittancio'));
   const admins = useDonnee(() => appel<{ email: string; role: string; depuis: string }[]>('admin_administrateurs'));
   const [saisie, setSaisie] = useState('');
   const [email, setEmail] = useState('');
@@ -56,7 +64,7 @@ export function AdminReglages() {
   const agir = async (action: () => Promise<unknown>, succes: string) => {
     try { await action(); setRetour({ ton: 'succes', texte: succes }); }
     catch (e) { setRetour({ ton: 'erreur', texte: (e as Error).message }); }
-    await Promise.all([test.recharger(), admins.recharger(), cles.recharger()]);
+    await Promise.all([test.recharger(), admins.recharger(), cles.recharger(), quittancio.recharger()]);
   };
   const ajouter = (e: FormEvent) => {
     e.preventDefault();
@@ -116,6 +124,25 @@ export function AdminReglages() {
         <div className="grid gap-4 sm:grid-cols-2">
           {CLES_COURRIEL.map((c) => <ChampCle key={c.nom} cle={c} connue={cles.donnee?.find((x) => x.nom === c.nom)} enregistrer={(valeur) => agir(() => appel('admin_definir_cle', { p_nom: c.nom, p_valeur: valeur }), valeur ? `${c.libelle} : enregistré.` : `${c.libelle} : effacé.`)} />)}
         </div>
+      </Carte>
+
+      <Carte>
+        <h2 className="text-lg font-bold">Liaison Quittancio</h2>
+        <p className="max-w-[65ch] text-sm">Quittancio (gestion locative) reçoit chaque état des lieux signé des comptes qui l’ont relié. Collez ici l’adresse de liaison et le secret : c’est la même valeur que « CONSTATIO_WEBHOOK_SECRET » côté Quittancio. Tant que l’une des deux manque, rien ne part. Le secret n’est jamais réaffiché. En mode test, aucun envoi.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {CLES_QUITTANCIO.map((c) => <ChampCle key={c.nom} cle={c} connue={cles.donnee?.find((x) => x.nom === c.nom)} enregistrer={(valeur) => agir(() => appel('admin_definir_cle', { p_nom: c.nom, p_valeur: valeur }), valeur ? `${c.libelle} : enregistré.` : `${c.libelle} : effacé.`)} />)}
+        </div>
+        {quittancio.erreur && <Alerte>{quittancio.erreur}</Alerte>}
+        {quittancio.donnee && (
+          <div className="flex flex-col gap-2 border-t border-trait pt-3 text-sm" data-testid="suivi-quittancio">
+            <p className="font-semibold">{quittancio.donnee.comptes_relies} compte{quittancio.donnee.comptes_relies > 1 ? 's' : ''} relié{quittancio.donnee.comptes_relies > 1 ? 's' : ''} · en attente : {quittancio.donnee.envois.attente ?? 0} · envoyés : {quittancio.donnee.envois.envoye ?? 0} · abandonnés : {quittancio.donnee.envois.abandonne ?? 0}</p>
+            <ul className="flex flex-col divide-y divide-trait">
+              {quittancio.donnee.derniers.slice(0, 10).map((e) => (
+                <li key={e.id} className="py-1.5">{jour(e.cree_le)} · {e.statut === 'envoye' ? `envoyé (${e.resultat})` : e.statut === 'attente' ? 'en attente' : 'abandonné'}{e.note ? ` · ${e.note}` : ''}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </Carte>
 
       <Carte>
