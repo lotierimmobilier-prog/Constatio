@@ -9,9 +9,11 @@ export function Quittancio({ organisationId }: { organisationId: string }) {
   const [occupe, setOccupe] = useState(false);
   const [confirmer, setConfirmer] = useState(false);
   const [retour, setRetour] = useState<ResultatLiaison | null>(null);
+  // Tant que la base n'a pas reçu la mise à jour de la liaison (table absente), la carte n'apparaît pas : le module est inerte.
+  const [indisponible, setIndisponible] = useState(false);
 
   const charger = async () => {
-    try { setLiaison(await lireLiaison(organisationId)); } catch { setLiaison(null); setRetour({ ton: 'erreur', texte: 'Impossible de lire l’état de la liaison. Réessayez dans un instant.' }); }
+    try { setLiaison(await lireLiaison(organisationId)); } catch { setLiaison(null); setIndisponible(true); }
   };
   useEffect(() => { void charger(); }, [organisationId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -30,6 +32,7 @@ export function Quittancio({ organisationId }: { organisationId: string }) {
     await charger();
   }
 
+  if (indisponible) return null;
   return (
     <Carte>
       <h2 className="text-lg font-bold">Quittancio</h2>
