@@ -1,0 +1,134 @@
+<title>Constatio — liaison avec Quittancio</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout : spécification en une colonne ; schémas, tableaux et exemples défilent dans leur propre cadre. */
+:root{
+  --bg:#f3f6f5; --surface:#ffffff; --sunk:#e7edeb; --ink:#0f2f2e; --muted:#566b69; --line:#cfdad7;
+  --brand:#0f4c4a; --mark:#f2b61b; --ok:#16795a; --warn:#c2571c;
+  --display:"Bricolage Grotesque","Inter",system-ui,sans-serif;
+  --body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0b1716; --surface:#13231f; --sunk:#0f1d1b; --ink:#e6efed; --muted:#96aba8; --line:#27403c;
+  --brand:#7fd1c6; --mark:#f2b61b; --ok:#4cc79b; --warn:#f08a4f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0b1716; --surface:#13231f; --sunk:#0f1d1b; --ink:#e6efed; --muted:#96aba8; --line:#27403c;
+  --brand:#7fd1c6; --mark:#f2b61b; --ok:#4cc79b; --warn:#f08a4f; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.55}
+.wrap{max-width:980px;margin:0 auto;padding-block:32px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:40px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.15}
+h1{font-size:clamp(28px,5vw,40px);font-weight:700}
+h2{font-size:24px;font-weight:700}
+h3{font-size:17px;font-weight:700;margin-top:6px}
+p{margin:0;max-width:68ch}
+ul,ol{margin:0;padding-left:20px;max-width:68ch;display:flex;flex-direction:column;gap:6px}
+section,.head{display:flex;flex-direction:column;gap:14px}
+.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.head p{color:var(--muted)}
+code{font-family:var(--mono);font-size:12.5px;color:var(--brand)}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td:first-child{white-space:nowrap}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{border-left:4px solid var(--mark);background:var(--surface);padding:12px 16px;border-radius:0 6px 6px 0}
+pre{margin:0;padding:14px 16px;font-family:var(--mono);font-size:12.5px;line-height:1.5;color:var(--ink);white-space:pre}
+pre.mermaid{min-width:620px;padding:12px}
+.flux{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:0;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.flux div{padding:14px 16px;border-bottom:1px solid var(--line);min-width:0;display:flex;flex-direction:column;gap:4px}
+.flux b{font-family:var(--display);font-size:16px}
+.flux span{font-size:13px;color:var(--muted)}
+</style>
+
+<div class="wrap">
+<header class="head">
+  <span class="eyebrow">Liaison authentifiée · état au 30 novembre 2026</span>
+  <h1>Liaison entre Constatio et Quittancio</h1>
+  <p>Le titulaire d'un compte Constatio relie son compte à son compte Quittancio (logiciel de gestion locative) avec un code à usage unique. Ensuite, chaque état des lieux signé est déposé tout seul dans les documents de la bonne location. Rien ne part sans cette liaison, et tout reste inerte tant que les deux clés de service ne sont pas saisies.</p>
+</header>
+
+<section>
+  <h2>Ce qui se passe</h2>
+  <div class="flux">
+    <div><b>1. Relier</b><span>Quittancio affiche un code (<code>K3M9Z-BXD4T</code>, 15 minutes, un seul usage). Le titulaire le saisit dans Constatio, Mon compte, « Quittancio ». La fonction <code>quittancio-relier</code> le transmet à Quittancio, qui répond « ok », « refuse » ou « conflit ».</span></div>
+    <div><b>2. Mettre en file</b><span>Quand un état des lieux passe à « signé » et que le compte est relié, la base inscrit un envoi (un seul par état des lieux). Un état des lieux signé avant la liaison n'est pas envoyé.</span></div>
+    <div><b>3. Envoyer</b><span>La fonction <code>quittancio</code> envoie l'exemplaire signé, signé par HMAC. La file est reprise toutes les 15 minutes.</span></div>
+    <div><b>4. Délier</b><span>Le titulaire oublie la liaison dans Constatio : les envois en attente s'arrêtent. Quittancio garde ce qu'il a déjà reçu.</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>Les messages</h2>
+  <p>Même signature que pour Signabail : en-tête <code>X-Partenaire-Signature: t=&lt;secondes&gt;,v1=&lt;HMAC-SHA256 hexadécimal de « t.corps »&gt;</code>, refusé au-delà de cinq minutes d'écart. Un seul secret, celui de <code>CONSTATIO_WEBHOOK_SECRET</code> côté Quittancio.</p>
+  <div class="scroll"><pre>POST {base}/relier
+{ "id": "liaison-&lt;uuid&gt;", "source": "constatio", "type": "liaison.demande", "cree_le": "...",
+  "code": "K3M9Z-BXD4T", "compte": { "id": "&lt;identifiant de l'organisation&gt;", "email": "&lt;e-mail vérifié du titulaire&gt;" } }
+
+POST {base}/documents
+{ "id": "constatio-edl-termine-&lt;id de l'état des lieux&gt;", "source": "constatio", "type": "edl.termine", "test": false, "cree_le": "...",
+  "compte": { "id": "...", "email": "..." },
+  "logement": { "adresse": "...", "code_postal": "...", "ville": "..." },
+  "locataires": [ { "nom": "..." } ],
+  "document": { "nom": "Etat des lieux entree 2026-11-29.pdf", "sha256": "&lt;hex&gt;", "pdf_base64": "..." } }</pre></div>
+  <div class="scroll"><table>
+    <thead><tr><th>Réponse de Quittancio</th><th>Ce que fait Constatio</th></tr></thead>
+    <tbody>
+      <tr><td>200 <code>recu</code>, <code>deja</code>, <code>refuse</code>, <code>ignore</code></td><td>Définitif : tracé dans la file et dans le journal de l'état des lieux, on n'insiste pas.</td></tr>
+      <tr><td>200 <code>inconnu</code></td><td>Quittancio ne connaît plus ce compte : nouvel essai tous les quarts d'heure pendant 14 jours, puis abandon.</td></tr>
+      <tr><td>400, 413</td><td>Abandon immédiat, motif journalisé (renvoyer à l'identique ne changerait rien).</td></tr>
+      <tr><td>401, 503, réseau, autre</td><td>Réessai toutes les 15 minutes, 12 essais au plus (trois heures), puis abandon.</td></tr>
+      <tr><td>PDF de plus de 2 Mo</td><td>Rien n'est envoyé ; le motif est journalisé (note de l'envoi et journal de l'état des lieux).</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">L'identifiant du message est dérivé de l'état des lieux : un rejeu (reprise après panne, relance) ne crée jamais de doublon chez Quittancio, qui répond « deja ».</p>
+</section>
+
+<section>
+  <h2>Données transmises (minimisation)</h2>
+  <ul>
+    <li>L'adresse du logement, le nom de famille des locataires (jamais des mandataires), l'exemplaire signé en PDF et son empreinte.</li>
+    <li>L'identifiant du compte Constatio et l'adresse e-mail vérifiée de son titulaire.</li>
+    <li>Rien d'autre : ni e-mail ni téléphone de locataire, ni dépôt de garantie, ni photo à part.</li>
+    <li>Le nom du fichier ne porte ni adresse ni nom.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Réglages à faire (super administrateur)</h2>
+  <p>Administration, Réglages, carte « Liaison Quittancio » :</p>
+  <ul>
+    <li><b>Adresse de liaison</b> : la base, par exemple <code>https://quittancio.fr/api/liaison</code> (en https).</li>
+    <li><b>Secret partagé</b> : 32 caractères au moins (<code>openssl rand -hex 32</code>), la même valeur que <code>CONSTATIO_WEBHOOK_SECRET</code> chez Quittancio. Chiffré en base, jamais réaffiché.</li>
+  </ul>
+  <p class="note">Si l'une des deux clés manque, rien ne part et la file attend sans consommer d'essai. En mode test, ou pour un compte de recette, rien ne part non plus.</p>
+</section>
+
+<section>
+  <h2>Mise en service (par le propriétaire)</h2>
+  <div class="scroll"><pre># 1. Base : appliquer la migration (éditeur SQL du projet) : docs/deploiement/mise-a-jour-base-25.sql
+# 2. Fonctions
+supabase functions deploy quittancio --no-verify-jwt
+supabase functions deploy quittancio-relier
+# 3. Saisir les deux clés dans l'administration, puis relier un compte de recette avec un code Quittancio
+# 4. La tâche toutes les 15 minutes (pg_cron) est créée par la migration, comme celle des e-mails</pre></div>
+</section>
+
+<section>
+  <h2>Qui fait quoi dans le code</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Fichier</th><th>Rôle</th></tr></thead>
+    <tbody>
+      <tr><td><code>supabase/functions/_partage/quittancio.ts</code></td><td>Construction et lecture des messages, décisions de réessai, envoi signé. Pur, testé.</td></tr>
+      <tr><td><code>supabase/functions/quittancio-relier</code></td><td>Relier le compte (session du titulaire, e-mail vérifié).</td></tr>
+      <tr><td><code>supabase/functions/quittancio</code></td><td>Vider la file des envois.</td></tr>
+      <tr><td><code>supabase/migrations/20261130000025_quittancio.sql</code></td><td>Clés, liaison, file, journal d'audit, déclencheur à la signature, tâche planifiée.</td></tr>
+      <tr><td><code>src/components/Quittancio.tsx</code></td><td>« Relier à Quittancio » dans Mon compte.</td></tr>
+      <tr><td><code>supabase/tests/02_quittancio.sql</code></td><td>Tests des règles d'accès et du cycle de vie.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+</div>

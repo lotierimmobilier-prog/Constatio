@@ -35,4 +35,4 @@ Les suivants se nomment depuis `/admin/reglages`. Aucune adresse d'administrateu
 - `supabase/migrations` : schéma, règles d'accès, export Collab
 - `src` : application React (Vite, TypeScript, Tailwind)
 - `e2e` : parcours de bout en bout (Playwright)
-- `docs` : cahier des charges, maquettes, schéma, échanges avec Signabail
+- `docs` : cahier des charges, maquettes, schéma, échanges avec Signabail, liaison avec Quittancio

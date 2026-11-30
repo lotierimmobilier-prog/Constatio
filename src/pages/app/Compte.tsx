@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, type TypeCompte } from '../../auth/AuthProvider';
+import { Quittancio } from '../../components/Quittancio';
 import { Alerte, Bouton, Carte, Champ, Liste } from '../../components/ui';
 import { traduireErreur } from '../../lib/erreurs';
 import { useSync } from '../../lib/local';
@@ -30,6 +31,7 @@ export function Compte() {
       <FormulaireProfil key={profil.id} recharger={recharger} />
       <FormulaireOrganisation key={organisation.id} lectureSeule={!peutGerer} recharger={recharger} />
       {peutGerer && organisation.type === 'pro' && <Equipe />}
+      {role === 'proprietaire' && <Quittancio key={`q-${organisation.id}`} organisationId={organisation.id} />}
       <Presentation key={`p-${organisation.id}`} lectureSeule={!peutGerer} recharger={recharger} />
       <FormulaireMotDePasse />
       {!enLigne && <Alerte ton="info">Hors connexion : les modifications du compte seront possibles au retour du réseau.</Alerte>}
