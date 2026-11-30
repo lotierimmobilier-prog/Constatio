@@ -57,6 +57,9 @@ export function Edl() {
   const global = avancement(elements);
   const locataires = parties.filter((p) => p.role === 'locataire');
   const d = controle.donnees;
+  const manquesParties = controle.alertes.filter((a) => a.niveau === 'bloquant' && a.vers === 'parties').length;
+  const partiesCompletes = manquesParties === 0;
+  const alertesDate = controle.alertes.filter((a) => /dat[ée]e? du/.test(a.message) && a.vers === '');
   const sans = d.sansCompteurs;
   const bloquants = controle.alertes.filter((x) => x.niveau === 'bloquant').length;
 
@@ -111,6 +114,10 @@ export function Edl() {
         )}
       </div>
 
+      {alertesDate.map((a) => (
+        <p key={a.message} className={`rounded-r-xl border-l-4 bg-surface px-3 py-2 text-sm ${a.niveau === 'bloquant' ? 'border-mauvais font-semibold' : 'border-usage'}`} data-testid={`date-${a.niveau}`}>{a.message}</p>
+      ))}
+
       <Link to="parties" className="flex items-center justify-between gap-3 rounded-2xl border border-trait bg-surface p-4">
         <span className="min-w-0">
           <span className="block font-semibold">Parties</span>
@@ -118,7 +125,8 @@ export function Edl() {
             {locataires.length ? `Locataire : ${locataires.map((p) => [p.prenom, p.nom].filter(Boolean).join(' ')).join(', ')}` : 'Locataire à renseigner'}
           </span>
         </span>
-        <span className={`whitespace-nowrap text-sm font-semibold ${locataires.length ? 'text-neuf' : 'text-mauvais'}`}>{locataires.length ? 'Complet' : 'À faire'}</span>
+        {/* Même règle que la page Contrôles : « Complet » seulement s'il ne manque aucune mention obligatoire des parties. */}
+        <span className={`whitespace-nowrap text-sm font-semibold ${partiesCompletes ? 'text-neuf' : 'text-mauvais'}`} data-testid="statut-parties">{partiesCompletes ? 'Complet' : manquesParties > 0 ? `${manquesParties} à compléter` : 'À faire'}</span>
       </Link>
 
       {!verrouille && (() => {

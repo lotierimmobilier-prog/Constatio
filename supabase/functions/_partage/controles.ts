@@ -39,11 +39,15 @@ export interface DonneesControle {
   /** Garage ou parking : ni compteur ni inventaire attendus. */
   sansCompteurs: boolean;
   entreeConnue: boolean;
-  parties: { role: string; nom: string; adresse?: string | null; nouvelle_adresse: string | null; represente_id: string | null }[];
+  /** Date de l'état des lieux et, pour une sortie, celle de l'entrée de référence (ISO). */
+  dateEdl?: string | null;
+  dateEntree?: string | null;
+  parties: { role: string; nom: string; prenom?: string | null; email?: string | null; telephone?: string | null; adresse?: string | null; nouvelle_adresse: string | null; represente_id: string | null;
+    siret?: string | null; carte_pro_numero?: string | null; carte_pro_cci?: string | null }[];
   pieces: { id: string; nom: string }[];
   elements: { id: string; piece_id: string; libelle: string; categorie?: string; etat: Etat | null; observations: string | null }[];
   compteurs: { type: TypeCompteur; absent: boolean; collectif?: boolean; verifie?: boolean; index_1: number | null; index_2: number | null; double_tarif: boolean; numero: string | null }[];
-  cles: { nombre: number; destination: string }[];
+  cles: { nombre: number; destination: string; origine_id?: string | null; nombre_entree?: number | null }[];
   inventaire: { code_decret: string | null }[];
   photos: { element_id: string | null; compteur_type: string | null; objet?: string | null }[];
 }
@@ -59,12 +63,53 @@ export interface Alerte {
   photo?: { piece_id: string; element_id: string } | { compteur_type: TypeCompteur } | { objet: 'cles' };
 }
 
+// ── Formats (purs : les mêmes dans l'application et sur le serveur) ───────────────────────────
+/** SIRET : 14 chiffres dont la somme de contrôle (Luhn) est un multiple de 10. */
+export function siretValide(v: string): boolean {
+  const s = v.replace(/\s/g, '');
+  if (!/^\d{14}$/.test(s)) return false;
+  let somme = 0;
+  for (let i = 0; i < 14; i++) {
+    let n = Number(s[13 - i]);
+    if (i % 2 === 1) { n *= 2; if (n > 9) n -= 9; }
+    somme += n;
+  }
+  return somme % 10 === 0;
+}
+/** Carte professionnelle : « CPI » puis 4, 4 et 9 chiffres (CCI, année, numéro d'ordre), avec ou sans espaces. */
+export function carteProValide(v: string): boolean {
+  return /^CPI\d{17}$/.test(v.replace(/[\s.-]/g, '').toUpperCase());
+}
+/** « cpi34022018000030123 » → « CPI 3402 2018 000 030 123 » ; la saisie telle quelle si elle n'a pas la forme attendue. */
+export function ecrireCartePro(v: string): string {
+  const s = v.replace(/[\s.-]/g, '').toUpperCase();
+  return /^CPI\d{17}$/.test(s) ? `CPI ${s.slice(3, 7)} ${s.slice(7, 11)} ${s.slice(11, 14)} ${s.slice(14, 17)} ${s.slice(17, 20)}` : v.trim();
+}
+/** Le jour, à l'heure de Paris, d'un instant ISO : « 2026-12-02 ». */
+export function jourParis(iso: string | Date): string {
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+const jourFr = (jour: string) => jour.split('-').reverse().join('/');
+const ecartJours = (a: string, b: string) => Math.round((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86_400_000);
+
 const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
-export function controler(d: DonneesControle): Alerte[] {
+export function controler(d: DonneesControle, maintenant: Date = new Date()): Alerte[] {
   const a: Alerte[] = [];
   const bloquant = (message: string, vers: string, action: string) => a.push({ niveau: 'bloquant', message, vers, action });
   const conseil = (message: string, vers: string, action: string) => a.push({ niveau: 'conseil', message, vers, action });
+
+  // Date : pas dans le futur (un état des lieux constate ce qui est), une sortie pas avant son entrée.
+  const jour = d.dateEdl ? jourParis(d.dateEdl) : '', aujourdhui = jourParis(maintenant);
+  if (jour) {
+    const ecart = ecartJours(jour, aujourdhui);
+    if (ecart > 0) bloquant(`L’état des lieux est daté du ${jourFr(jour)}, dans le futur : il ne peut être ni finalisé ni signé avant ce jour.`, '', 'Corriger la date');
+    else if (ecart < -30) conseil(`L’état des lieux est daté du ${jourFr(jour)}, il y a plus de trente jours. Vérifiez la date.`, '', 'Vérifier la date');
+    const entree = d.dateEntree ? (/^\d{4}-\d{2}-\d{2}$/.test(d.dateEntree) ? d.dateEntree : jourParis(d.dateEntree)) : '';
+    if (d.type === 'sortant' && entree && ecartJours(jour, entree) < 0)
+      bloquant(`La sortie est datée du ${jourFr(jour)}, avant l’état des lieux d’entrée (${jourFr(entree)}).`, '', 'Corriger la date');
+  }
 
   // Parties
   const nommes = (role: string) => d.parties.filter((p) => p.role === role && p.nom.trim());
@@ -74,6 +119,15 @@ export function controler(d: DonneesControle): Alerte[] {
   // Décret n° 2016-382, art. 2 : domicile ou siège social du bailleur ; nom et domicile ou siège des mandataires.
   if (nommes('bailleur').some((p) => !p.adresse?.trim())) bloquant('L’adresse du bailleur (domicile ou siège) est obligatoire.', 'parties', 'Compléter les parties');
   if (d.parties.some((p) => p.role.startsWith('mandataire') && p.nom.trim() && !p.adresse?.trim())) bloquant('L’adresse du mandataire est obligatoire.', 'parties', 'Compléter les parties');
+  // Mandataire professionnel : SIRET et carte professionnelle (numéro, CCI de délivrance) figurent sur le document.
+  // Une valeur saisie doit avoir la bonne forme ; l'absence est signalée sans bloquer (un proche peut représenter le bailleur).
+  for (const p of d.parties.filter((x) => x.role.startsWith('mandataire') && x.nom.trim())) {
+    const siret = p.siret?.trim() ?? '', carte = p.carte_pro_numero?.trim() ?? '';
+    if (siret && !siretValide(siret)) bloquant(`${p.nom.trim()} : le SIRET n’est pas valide (14 chiffres).`, 'parties', 'Compléter les parties');
+    if (carte && !carteProValide(carte)) bloquant(`${p.nom.trim()} : le numéro de carte professionnelle n’a pas la forme attendue (CPI suivi de 17 chiffres).`, 'parties', 'Compléter les parties');
+    if (carte && !p.carte_pro_cci?.trim()) bloquant(`${p.nom.trim()} : indiquez la CCI qui a délivré la carte professionnelle.`, 'parties', 'Compléter les parties');
+    if (p.role === 'mandataire_bailleur' && !carte && !siret) conseil(`${p.nom.trim()} : si le mandataire est un professionnel, son SIRET et sa carte professionnelle doivent figurer sur le document.`, 'parties', 'Compléter les parties');
+  }
   if (d.type === 'sortant') {
     if (nommes('locataire').some((p) => !p.nouvelle_adresse?.trim()))
       bloquant('Sortie : la nouvelle adresse du locataire est obligatoire.', 'parties', 'Compléter les parties');
@@ -124,8 +178,13 @@ export function controler(d: DonneesControle): Alerte[] {
 
   // Clés
   if (!d.cles.length) bloquant('Aucune clé n’est décrite.', 'cles', 'Aller aux clés');
-  else if (d.cles.some((k) => !k.destination.trim() || k.nombre < 1))
+  // À la sortie, une clé reprise de l'entrée peut ne pas avoir été rendue : zéro restituée est une réponse.
+  else if (d.cles.some((k) => !k.destination.trim() || (k.nombre < 1 && !(d.type === 'sortant' && k.nombre_entree != null))))
     bloquant('Une clé n’a pas de destination ou de nombre.', 'cles', 'Aller aux clés');
+  if (d.type === 'sortant') {
+    const manquantes = d.cles.filter((k) => k.nombre_entree != null && k.nombre < k.nombre_entree);
+    if (manquantes.length) conseil(`Clés : ${manquantes.map((k) => `${k.destination.trim().toLowerCase() || 'une clé'} (${k.nombre} sur ${k.nombre_entree})`).join(', ')} non restituées en totalité. L’écart figure sur le document.`, 'cles', 'Aller aux clés');
+  }
   // La photo du trousseau prouve ce qui a été remis : elle est exigée dès qu'une clé est décrite.
   if (d.cles.length && !d.photos.some((ph) => ph.objet === 'cles'))
     a.push({ niveau: 'bloquant', message: 'Clés : la photo du trousseau est obligatoire.', vers: 'cles', action: 'Aller aux clés', photo: { objet: 'cles' } });

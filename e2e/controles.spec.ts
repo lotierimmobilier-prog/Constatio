@@ -154,7 +154,7 @@ test('tout complété : plus aucun point bloquant, les conseils restent', async 
   await page.getByRole('link', { name: /Parties/ }).click();
   // Bailleur : son adresse est une mention obligatoire.
   const bailleur = page.locator('section', { has: page.getByRole('heading', { name: /^Bailleur/ }) });
-  await bailleur.getByLabel('Adresse', { exact: true }).fill('12 rue des Balances, 34500 Béziers');
+  await bailleur.getByLabel('Adresse (domicile ou siège)').fill('12 rue des Balances, 34500 Béziers');
   await bailleur.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(page.getByTestId('envoi')).toHaveCount(0, { timeout: 15_000 });
   await page.getByRole('button', { name: 'Ajouter un locataire' }).click();

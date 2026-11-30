@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Alerte, Bouton, Carte, Champ, Liste } from '../../components/ui';
 import { chargerEdl, type Partie, type RolePartie, type TypeEdl } from '../../lib/edl';
 import { local } from '../../lib/local';
-import { emailValide } from '../../lib/validation';
+import { carteProValide, ecrireCartePro, emailValide, siretValide } from '../../lib/validation';
 
 const ROLES: Record<RolePartie, string> = {
   bailleur: 'Bailleur',
@@ -51,6 +51,9 @@ export function EdlParties() {
     <>
       <Link to={`/app/edl/${id}`} className="text-sm font-semibold text-marque">← Retour à l’état des lieux</Link>
       <h1 className="text-2xl font-bold">Parties</h1>
+      {parties.some((p) => p.role === 'bailleur' && !p.nom.trim()) && parties.some((p) => p.role === 'mandataire_bailleur') && (
+        <Alerte ton="info">Vous intervenez comme mandataire : renseignez le bailleur, c’est-à-dire le propriétaire du logement. Son nom et son adresse sont des mentions obligatoires.</Alerte>
+      )}
       <p className="text-sm text-discret">L’état des lieux est contradictoire : il est établi en présence du bailleur et du locataire, ou de leurs mandataires.</p>
       {verrouille && <Alerte ton="info">Document généré : cet état des lieux ne se modifie plus. Tant que personne n’a signé, vous pouvez le rouvrir depuis « Aperçu et document ».</Alerte>}
 
@@ -79,6 +82,9 @@ function FichePartie({ partie: p, parties, sortie, verrouille, recharger }: { pa
   const [nouvelleAdresse, setNouvelleAdresse] = useState(p.nouvelle_adresse ?? '');
   const [represente, setRepresente] = useState(p.represente_id ?? '');
   const [present, setPresent] = useState(p.doit_signer);
+  const [siret, setSiret] = useState(p.siret ?? '');
+  const [carte, setCarte] = useState(p.carte_pro_numero ?? '');
+  const [cci, setCci] = useState(p.carte_pro_cci ?? '');
   const [retour, setRetour] = useState<{ ton: 'succes' | 'erreur'; texte: string } | null>(null);
   const [occupe, setOccupe] = useState(false);
   const mandataire = p.role === 'mandataire_bailleur' || p.role === 'mandataire_locataire';
@@ -91,6 +97,11 @@ function FichePartie({ partie: p, parties, sortie, verrouille, recharger }: { pa
     e.preventDefault();
     if (!nom.trim()) return setRetour({ ton: 'erreur', texte: 'Indiquez le nom, ou la dénomination de la société.' });
     if (email.trim() && !emailValide(email)) return setRetour({ ton: 'erreur', texte: 'Cette adresse e-mail n’est pas valide.' });
+    if (mandataire) {
+      if (siret.trim() && !siretValide(siret)) return setRetour({ ton: 'erreur', texte: 'Ce SIRET n’est pas valide : il compte 14 chiffres, dont le dernier est une clé de contrôle.' });
+      if (carte.trim() && !carteProValide(carte)) return setRetour({ ton: 'erreur', texte: 'Le numéro de carte professionnelle s’écrit CPI suivi de 17 chiffres, par exemple CPI 3402 2018 000 030 123.' });
+      if (carte.trim() && !cci.trim()) return setRetour({ ton: 'erreur', texte: 'Indiquez la CCI qui a délivré la carte professionnelle.' });
+    }
     setOccupe(true);
     if (mandataire && represente !== p.represente_id) {
       // Le mandataire change de mandant : l'ancien signe de nouveau lui-même, le nouveau ne signe plus.
@@ -100,7 +111,8 @@ function FichePartie({ partie: p, parties, sortie, verrouille, recharger }: { pa
     await local.modifier('edl_parties', p.id, {
       prenom: prenom.trim(), nom: nom.trim(), email: email.trim() || null, telephone: telephone.trim() || null,
       adresse: adresse.trim() || null, nouvelle_adresse: nouvelleAdresse.trim() || null,
-      doit_signer: parParQui ? false : present, ...(mandataire ? { represente_id: represente } : {}),
+      doit_signer: parParQui ? false : present,
+      ...(mandataire ? { represente_id: represente, siret: siret.replace(/\s/g, '') || null, carte_pro_numero: carte.trim() ? ecrireCartePro(carte) : null, carte_pro_cci: cci.trim() || null } : {}),
     }, ROLES[p.role]);
     setOccupe(false);
     setRetour({ ton: 'succes', texte: 'Enregistré.' });
@@ -123,7 +135,15 @@ function FichePartie({ partie: p, parties, sortie, verrouille, recharger }: { pa
           </div>
           <Champ id={`email-${k}`} libelle="E-mail" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} aide="Pour recevoir le PDF signé." />
           <Champ id={`tel-${k}`} libelle="Téléphone" type="tel" inputMode="tel" value={telephone} onChange={(e) => setTelephone(e.target.value)} />
-          {p.role !== 'locataire' && <Champ id={`adresse-${k}`} libelle="Adresse" value={adresse} onChange={(e) => setAdresse(e.target.value)} />}
+          {p.role !== 'locataire' && <Champ id={`adresse-${k}`} libelle={p.role === 'bailleur' ? 'Adresse (domicile ou siège)' : 'Adresse'} value={adresse} onChange={(e) => setAdresse(e.target.value)} />}
+          {mandataire && (
+            <div className="flex flex-col gap-3 rounded-xl bg-creux p-3" data-testid="mentions-pro">
+              <p className="text-sm">Mandataire professionnel (agence, administrateur de biens) : ces mentions figurent sur le document. Laissez vide pour un proche qui représente la partie.</p>
+              <Champ id={`siret-${k}`} libelle="SIRET" inputMode="numeric" value={siret} onChange={(e) => setSiret(e.target.value)} placeholder="14 chiffres" />
+              <Champ id={`carte-${k}`} libelle="Carte professionnelle n°" value={carte} onChange={(e) => setCarte(e.target.value)} placeholder="CPI 3402 2018 000 030 123" autoCapitalize="characters" />
+              <Champ id={`cci-${k}`} libelle="Délivrée par la CCI de" value={cci} onChange={(e) => setCci(e.target.value)} placeholder="Hérault" />
+            </div>
+          )}
           {p.role === 'locataire' && sortie && (
             <Champ id={`nouvelle-${k}`} libelle="Nouvelle adresse du locataire" value={nouvelleAdresse} onChange={(e) => setNouvelleAdresse(e.target.value)} aide="Mention obligatoire de l’état des lieux de sortie." />
           )}

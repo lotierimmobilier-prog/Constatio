@@ -2,12 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../auth/AuthProvider';
 import { Alerte, Bouton, Carte, Champ, Liste } from '../../components/ui';
-import { TYPES_EDL, creerEdl, type EdlLigne, type Logement, type TypeEdl } from '../../lib/edl';
+import { TYPES_EDL, creerEdl, entreesReprenables, libelleEntree, nomsLocataires, type EdlLigne, type Logement, type TypeEdl } from '../../lib/edl';
 import { local } from '../../lib/local';
 import { MODELES_LOGEMENT } from '../../lib/trame';
 import { codePostalValide } from '../../lib/validation';
 
-type EntreeDispo = EdlLigne & { logements: { libelle: string } | null };
+type EntreeDispo = EdlLigne & { logements: { libelle: string } | null; locataires: string };
 type Depart = 'nouveau' | 'existant' | 'entree';
 
 const DESCRIPTIONS: Record<TypeEdl, string> = {
@@ -44,8 +44,10 @@ export function NouvelEdl() {
       const lesEdl = await local.lister<EdlLigne>('edl', 'organisation_id', organisation.id);
       setLogements(lesLogements);
       setEntrees(
-        lesEdl.filter((x) => x.type === 'entrant').sort((a, b) => b.date_edl.localeCompare(a.date_edl))
-          .map((x) => ({ ...x, logements: lesLogements.find((l) => l.id === x.logement_id) ?? null })),
+        await Promise.all(entreesReprenables(lesEdl).map(async (x) => ({
+          ...x, logements: lesLogements.find((l) => l.id === x.logement_id) ?? null,
+          locataires: await nomsLocataires(x.id),
+        }))),
       );
     })();
   }, [organisation]);
@@ -79,7 +81,8 @@ export function NouvelEdl() {
         organisationId: organisation!.id,
         type,
         realisePar: { id: session!.user.id, nom: [profil!.prenom, profil!.nom].filter(Boolean).join(' ') },
-        bailleur: { nom: organisation!.nom, adresse: [organisation!.adresse, organisation!.code_postal, organisation!.ville].filter(Boolean).join(' ') || null },
+        compte: { type: organisation!.type, nom: organisation!.nom, adresse: [organisation!.adresse, organisation!.code_postal, organisation!.ville].filter(Boolean).join(' ') || null,
+          siret: organisation!.siret, carteProNumero: organisation!.carte_pro_numero, carteProCci: organisation!.carte_pro_cci },
         ...(depart === 'entree'
           ? { logementId: entree!.logement_id, entreeId }
           : depart === 'existant'
@@ -151,11 +154,14 @@ export function NouvelEdl() {
         <Alerte ton="info">Sans état des lieux d’entrée précis, une retenue sur le dépôt de garantie est très difficile à justifier.</Alerte>
       )}
 
+      {type !== 'entrant' && entrees.length === 0 && (
+        <p className="text-sm text-discret" data-testid="aucune-entree">Aucun état des lieux d’entrée signé à reprendre : seule une entrée signée peut servir de référence à une sortie.</p>
+      )}
       {depart === 'entree' && (
         <Liste id="entree" libelle="État des lieux d’entrée" value={entreeId} onChange={(e) => setEntreeId(e.target.value)}>
           <option value="">Choisir…</option>
           {entrees.map((x) => (
-            <option key={x.id} value={x.id}>{x.logements?.libelle} — {new Date(x.date_edl).toLocaleDateString('fr-FR')}</option>
+            <option key={x.id} value={x.id}>{libelleEntree(x)}</option>
           ))}
         </Liste>
       )}

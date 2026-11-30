@@ -30,15 +30,20 @@ export interface DonneesPdf {
     depot_garantie_cents: number | null; realise_par_nom: string; remarques_generales: string | null; date_edl_entree: string | null;
   };
   logement: { adresse: string; complement: string | null; code_postal: string; ville: string; type_bien: string; surface_m2: number | null; meuble: boolean };
-  parties: { id: string; role: string; represente_id: string | null; civilite: string | null; prenom: string; nom: string; email: string | null; telephone: string | null; adresse: string | null; nouvelle_adresse: string | null; doit_signer: boolean }[];
+  parties: { id: string; role: string; represente_id: string | null; civilite: string | null; prenom: string; nom: string; email: string | null; telephone: string | null; adresse: string | null; nouvelle_adresse: string | null; doit_signer: boolean;
+    siret?: string | null; carte_pro_numero?: string | null; carte_pro_cci?: string | null }[];
   pieces: { id: string; nom: string; observations: string | null }[];
   elements: { id: string; piece_id: string; libelle: string; nature: string | null; etat: Etat; fonctionne?: boolean | null; observations: string | null; detail: string | null; origine_id: string | null }[];
   /** Sortie : l'état et la remarque d'entrée de chaque élément repris, par identifiant d'origine. */
   origines: Record<string, { etat: Etat; observations: string | null }>;
   compteurs: { type: string; absent: boolean; collectif?: boolean; verifie?: boolean; numero: string | null; double_tarif: boolean; index_1: number | null; index_2: number | null; emplacement: string | null }[];
-  cles: { nature: string; nombre: number; destination: string }[];
-  inventaire: { libelle: string; quantite: number; etat: Etat }[];
-  photos: { id: string; element_id: string | null; compteur_type: string | null; objet?: string | null; legende: string | null; pris_le: string; latitude: number | null; longitude: number | null; octets: Uint8Array | null }[];
+  /** `nombre_entree` : à la sortie, ce qui avait été remis à l'entrée ; `nombre` est alors le nombre restitué. */
+  cles: { nature: string; nombre: number; destination: string; nombre_entree?: number | null }[];
+  /** `entree` : à la sortie, la quantité et l'état constatés à l'entrée pour ce meuble. */
+  inventaire: { libelle: string; quantite: number; etat: Etat; entree?: { quantite: number; etat: Etat } | null }[];
+  photos: { id: string; element_id: string | null; compteur_type: string | null; objet?: string | null; legende: string | null; pris_le: string;
+    /** D'où vient la date : prise sur place, lue dans le fichier, ou date d'import (fichier sans date de prise de vue). */
+    date_source?: string | null; latitude: number | null; longitude: number | null; octets: Uint8Array | null }[];
 }
 
 export const LIBELLES_ETAT: Record<string, string> = { neuf: 'Neuf', bon: 'Bon état', usage: "État d'usage", mauvais: 'Mauvais état', hors_service: 'Hors service', sans_objet: 'Sans objet' };
@@ -266,7 +271,10 @@ export async function construireDocument(d: DonneesPdf): Promise<{ octets: Uint8
       const represente = d.parties.find((x) => x.id === p.represente_id);
       return [ROLES[p.role] ?? p.role,
         `${personne(p)}${represente ? ` (représente ${personne(represente)})` : ''}${mandataireDe(p) ? ` — représenté(e) par ${personne(mandataireDe(p)!)}` : p.doit_signer ? '' : " — absent(e) le jour de l'état des lieux"}`,
-        [p.adresse, p.email, p.telephone, sortie && p.role === 'locataire' ? `Nouvelle adresse : ${p.nouvelle_adresse ?? 'non renseignée'}` : null].filter(Boolean).join(' · ')];
+        [p.adresse, p.email, p.telephone, sortie && p.role === 'locataire' ? `Nouvelle adresse : ${p.nouvelle_adresse ?? 'non renseignée'}` : null,
+          // Mandataire professionnel : SIRET et carte professionnelle (loi n° 70-9 du 2 janvier 1970 ; à faire vérifier par un juriste).
+          p.siret ? `SIRET ${p.siret.replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, '$1 $2 $3 $4')}` : null,
+          p.carte_pro_numero ? `Carte professionnelle n° ${p.carte_pro_numero}${p.carte_pro_cci ? `, délivrée par la CCI ${/^(de |d'|du |des )/i.test(p.carte_pro_cci) ? '' : 'de '}${p.carte_pro_cci}` : ''}` : null].filter(Boolean).join(' · ')];
     }));
 
   // ── Compteurs et clés ───────────────────────────────────────────────────────────
@@ -283,12 +291,24 @@ export async function construireDocument(d: DonneesPdf): Promise<{ octets: Uint8
         return [libelle, index, c?.numero ?? '', c?.emplacement ?? '', numeros((p) => p.compteur_type === type)];
       }));
   }
-  f.titre('Clés et moyens d\'accès remis');
+  f.titre(sortie ? 'Clés et moyens d\'accès restitués' : 'Clés et moyens d\'accès remis');
   if (d.cles.length) {
-    f.tableau([{ titre: 'Nature', largeur: 110 }, { titre: 'Nombre', largeur: 60 }, { titre: 'Destination', largeur: LARGEUR - 170 }],
-      d.cles.map((k) => [CLES[k.nature] ?? k.nature, String(k.nombre), k.destination]));
+    // Sortie repartie de l'entrée : ce qui avait été remis, ce qui est rendu, et l'écart.
+    const compare = sortie && d.cles.some((k) => k.nombre_entree != null);
+    if (compare) {
+      f.tableau([{ titre: 'Nature', largeur: 90 }, { titre: "Remis à l'entrée", largeur: 80 }, { titre: 'Restitué', largeur: 60 }, { titre: 'Écart', largeur: 90 }, { titre: 'Destination', largeur: LARGEUR - 320 }],
+        d.cles.map((k) => {
+          const ecart = k.nombre_entree == null ? null : k.nombre - k.nombre_entree;
+          return [CLES[k.nature] ?? k.nature, k.nombre_entree == null ? '—' : String(k.nombre_entree), String(k.nombre),
+            ecart === null ? "Absent de l'entrée" : ecart === 0 ? 'Aucun' : ecart < 0 ? `${-ecart} manquant${-ecart > 1 ? 's' : ''}` : `${ecart} en plus`, k.destination];
+        }));
+    } else {
+      f.tableau([{ titre: 'Nature', largeur: 110 }, { titre: 'Nombre', largeur: 60 }, { titre: 'Destination', largeur: LARGEUR - 170 }],
+        d.cles.map((k) => [CLES[k.nature] ?? k.nature, String(k.nombre), k.destination]));
+    }
     const trousseau = photos.filter((p) => p.objet === 'cles').map((p) => ordre.get(p.id)).join(', ');
-    f.texte(`Total remis : ${d.cles.reduce((s, k) => s + k.nombre, 0)}${trousseau ? ` · photo${trousseau.includes(',') ? 's' : ''} du trousseau : n° ${trousseau}` : ''}`, { taille: 9, gras: true });
+    const manquantes = compare ? d.cles.reduce((s, k) => s + Math.max(0, (k.nombre_entree ?? k.nombre) - k.nombre), 0) : 0;
+    f.texte(`Total ${sortie ? 'restitué' : 'remis'} : ${d.cles.reduce((s, k) => s + k.nombre, 0)}${compare ? ` sur ${d.cles.reduce((s, k) => s + (k.nombre_entree ?? 0), 0)} remis à l'entrée${manquantes ? ` (${manquantes} manquant${manquantes > 1 ? 's' : ''})` : ''}` : ''}${trousseau ? ` · photo${trousseau.includes(',') ? 's' : ''} du trousseau : n° ${trousseau}` : ''}`, { taille: 9, gras: true });
   } else f.texte('Aucune clé décrite.', { couleur: DISCRET });
 
   // ── Pièce par pièce ─────────────────────────────────────────────────────────────
@@ -318,8 +338,14 @@ export async function construireDocument(d: DonneesPdf): Promise<{ octets: Uint8
 
   if (d.inventaire.length) {
     f.titre('Inventaire et état du mobilier');
-    f.tableau([{ titre: 'Meuble ou équipement', largeur: LARGEUR - 160 }, { titre: 'Quantité', largeur: 60 }, { titre: 'État', largeur: 100 }],
-      d.inventaire.map((i) => [i.libelle, String(i.quantite), etat(i.etat)]));
+    if (sortie && d.inventaire.some((i) => i.entree)) {
+      // Sortie repartie de l'entrée : l'état et la quantité d'origine en regard de ceux constatés.
+      f.tableau([{ titre: 'Meuble ou équipement', largeur: LARGEUR - 300 }, { titre: "À l'entrée", largeur: 150 }, { titre: 'À la sortie', largeur: 150 }],
+        d.inventaire.map((i) => [i.libelle, i.entree ? `${i.entree.quantite} · ${etat(i.entree.etat)}` : "Absent de l'entrée", `${i.quantite} · ${etat(i.etat)}`]));
+    } else {
+      f.tableau([{ titre: 'Meuble ou équipement', largeur: LARGEUR - 160 }, { titre: 'Quantité', largeur: 60 }, { titre: 'État', largeur: 100 }],
+        d.inventaire.map((i) => [i.libelle, String(i.quantite), etat(i.etat)]));
+    }
   }
   if (d.edl.remarques_generales) { f.titre('Remarques générales'); f.texte(d.edl.remarques_generales); }
 
@@ -397,7 +423,7 @@ export async function construireDocument(d: DonneesPdf): Promise<{ octets: Uint8
           if (d.filigrane) {
             // Bandeau au pied de la photo : il ne masque que quelques millimètres, et suit l'image si elle est copiée hors du document.
             const taille = petit ? 6 : 6.8;
-            let marque = net(`${d.filigrane} · ${dateHeureFr(p.pris_le)}`);
+            let marque = net(`${d.filigrane} · ${p.date_source === 'import' ? 'importée le ' : ''}${dateHeureFr(p.pris_le)}`);
             while (marque.length > 8 && f.normal.widthOfTextAtSize(marque, taille) > il - 8) marque = `${marque.slice(0, -2)}…`;
             f.page.drawRectangle({ x: ix, y: iy, width: il, height: 12, color: rgb(0, 0, 0), opacity: 0.5 });
             f.page.drawText(marque, { x: ix + 4, y: iy + 3.4, size: taille, font: f.normal, color: rgb(1, 1, 1), opacity: 0.95 });
@@ -409,7 +435,7 @@ export async function construireDocument(d: DonneesPdf): Promise<{ octets: Uint8
         const t1 = petit ? 7.6 : 8.6, t2 = petit ? 7 : 8, t3 = petit ? 6.5 : 7.5;
         f.page.drawText(couper(`Photo ${i + 1} — ${ou}`, f.gras, t1, lc)[0], { x, y: haut - hRang - 11, size: t1, font: f.gras, color: ENCRE });
         if (p.legende) f.page.drawText(couper(p.legende, f.normal, t2, lc)[0], { x, y: haut - hRang - 21, size: t2, font: f.normal, color: ENCRE });
-        f.page.drawText(couper(`Prise le ${dateHeureFr(p.pris_le)}${p.latitude !== null && p.longitude !== null ? ` · ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}` : ''}`, f.normal, t3, lc)[0], { x, y: haut - hRang - (p.legende ? 31 : 21), size: t3, font: f.normal, color: DISCRET });
+        f.page.drawText(couper(`${p.date_source === 'import' ? 'Importée le' : 'Prise le'} ${dateHeureFr(p.pris_le)}${p.latitude !== null && p.longitude !== null ? ` · ${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}` : ''}`, f.normal, t3, lc)[0], { x, y: haut - hRang - (p.legende ? 31 : 21), size: t3, font: f.normal, color: DISCRET });
       });
       f.y = haut - hRang - hLegende - 8;
     }
@@ -459,7 +485,7 @@ export async function empreintePdf(octets: Uint8Array): Promise<string> {
 type Ligne = Record<string, any>;
 export interface LignesEdl {
   edl: Ligne; logement: Ligne; organisation: Ligne | null;
-  parties: Ligne[]; pieces: Ligne[]; elements: Ligne[]; compteurs: Ligne[]; cles: Ligne[]; inventaire: Ligne[]; photos: Ligne[];
+  parties: Ligne[]; pieces: Ligne[]; elements: Ligne[]; compteurs: Ligne[]; cles: Ligne[]; inventaire: Ligne[]; photos: Ligne[]; inventaireEntree?: Ligne[];
   /** Sortie : les éléments de l'état des lieux d'entrée de référence, s'il a été fait sur Constatio. */
   elementsEntree: Ligne[];
 }
@@ -487,13 +513,17 @@ export function assembler(l: LignesEdl, octets: Map<string, Uint8Array>, apercu:
     edl: { id: l.edl.id, type: l.edl.type, date_edl: l.edl.date_edl, bail_type: l.edl.bail_type, bail_date_entree: l.edl.bail_date_entree ?? null,
       depot_garantie_cents: l.edl.depot_garantie_cents ?? null, realise_par_nom: l.edl.realise_par_nom ?? '', remarques_generales: l.edl.remarques_generales ?? null, date_edl_entree: l.edl.date_edl_entree ?? null },
     logement: { adresse: l.logement.adresse, complement: l.logement.complement ?? null, code_postal: l.logement.code_postal, ville: l.logement.ville, type_bien: l.logement.type_bien, surface_m2: l.logement.surface_m2 ?? null, meuble: !!l.logement.meuble },
-    parties: range(l.parties).map((p) => ({ id: p.id, role: p.role, represente_id: p.represente_id ?? null, civilite: p.civilite ?? null, prenom: p.prenom ?? '', nom: p.nom ?? '', email: p.email ?? null, telephone: p.telephone ?? null, adresse: p.adresse ?? null, nouvelle_adresse: p.nouvelle_adresse ?? null, doit_signer: p.doit_signer !== false })),
+    parties: range(l.parties).map((p) => ({ id: p.id, role: p.role, represente_id: p.represente_id ?? null, civilite: p.civilite ?? null, prenom: p.prenom ?? '', nom: p.nom ?? '', email: p.email ?? null, telephone: p.telephone ?? null, adresse: p.adresse ?? null, nouvelle_adresse: p.nouvelle_adresse ?? null, doit_signer: p.doit_signer !== false,
+      siret: p.siret ?? null, carte_pro_numero: p.carte_pro_numero ?? null, carte_pro_cci: p.carte_pro_cci ?? null })),
     pieces: pieces.map((p) => ({ id: p.id, nom: p.nom, observations: p.observations ?? null })),
     elements: elements.map((e) => ({ id: e.id, piece_id: e.piece_id, libelle: e.libelle, nature: e.nature ?? null, etat: e.etat ?? null, fonctionne: e.fonctionne ?? null, observations: e.observations ?? null, detail: e.detail ?? null, origine_id: e.origine_id ?? null })),
     origines: Object.fromEntries(l.elementsEntree.map((e) => [e.id, { etat: e.etat ?? null, observations: e.observations ?? null }])),
     compteurs: l.compteurs.map((c) => ({ type: c.type, absent: !!c.absent, collectif: !!c.collectif, verifie: !!c.verifie, numero: c.numero ?? null, double_tarif: !!c.double_tarif, index_1: c.index_1 ?? null, index_2: c.index_2 ?? null, emplacement: c.emplacement ?? null })),
-    cles: range(l.cles).map((k) => ({ nature: k.nature, nombre: Number(k.nombre ?? 0), destination: k.destination ?? '' })),
-    inventaire: range(l.inventaire).map((i) => ({ libelle: i.libelle, quantite: Number(i.quantite ?? 1), etat: i.etat ?? null })),
-    photos: l.photos.map((p) => ({ id: p.id, element_id: p.element_id ?? null, compteur_type: p.compteur_type ?? null, objet: p.objet ?? null, legende: p.legende ?? null, pris_le: p.pris_le, latitude: p.latitude ?? null, longitude: p.longitude ?? null, octets: octets.get(p.id) ?? null })),
+    cles: range(l.cles).map((k) => ({ nature: k.nature, nombre: Number(k.nombre ?? 0), destination: k.destination ?? '', nombre_entree: k.nombre_entree == null ? null : Number(k.nombre_entree) })),
+    inventaire: range(l.inventaire).map((i) => {
+      const o = i.origine_id ? (l.inventaireEntree ?? []).find((x) => x.id === i.origine_id) : null;
+      return { libelle: i.libelle, quantite: Number(i.quantite ?? 1), etat: i.etat ?? null, entree: o ? { quantite: Number(o.quantite ?? 1), etat: o.etat ?? null } : null };
+    }),
+    photos: l.photos.map((p) => ({ id: p.id, element_id: p.element_id ?? null, compteur_type: p.compteur_type ?? null, objet: p.objet ?? null, legende: p.legende ?? null, pris_le: p.pris_le, date_source: p.date_source ?? null, latitude: p.latitude ?? null, longitude: p.longitude ?? null, octets: octets.get(p.id) ?? null })),
   };
 }

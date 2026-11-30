@@ -3,19 +3,26 @@ import { EnteteEdl, useVerrou } from '../../components/EnteteEdl';
 import { Bouton, Champ } from '../../components/ui';
 import { MOBILIER_DECRET } from '../../lib/controles';
 import { local } from '../../lib/local';
-import { ETATS, type Etat } from '../../lib/trame';
+import { ETATS, libelleEtat, type Etat } from '../../lib/trame';
 
-interface Ligne { id: string; code_decret: string | null; libelle: string; quantite: number; etat: Etat | null; observations: string | null; ordre: number }
+interface Ligne { id: string; code_decret: string | null; libelle: string; quantite: number; etat: Etat | null; observations: string | null; ordre: number; origine_id?: string | null }
 
 /** Inventaire du mobilier d'un meublé : la liste minimale du décret d'abord, le reste ensuite. */
 export function EdlInventaire() {
   const { id, verrouille } = useVerrou();
   const [lignes, setLignes] = useState<Ligne[] | null>(null);
   const [nouveau, setNouveau] = useState('');
+  // Sortie repartie d'une entrée : l'état et la quantité constatés à l'entrée, par meuble.
+  const [origines, setOrigines] = useState<Map<string, Ligne>>(new Map());
 
   const charger = useCallback(async () => {
     await local.tirerEdl(id);
     setLignes(await local.lister<Ligne>('edl_inventaire', 'edl_id', id));
+    const edl = await local.lire<{ entree_id: string | null }>('edl', id);
+    if (edl?.entree_id) {
+      await local.tirerEdl(edl.entree_id).catch(() => undefined);
+      setOrigines(new Map((await local.lister<Ligne>('edl_inventaire', 'edl_id', edl.entree_id)).map((l) => [l.id, l])));
+    }
   }, [id]);
   useEffect(() => { void charger(); }, [charger]);
 
@@ -43,12 +50,19 @@ export function EdlInventaire() {
   }
 
   const manquants = MOBILIER_DECRET.filter((m) => !lignes.some((l) => l.code_decret === m.code));
+  const RANG: Record<string, number> = { neuf: 0, bon: 1, usage: 2, mauvais: 3, hors_service: 4 };
+  const origine = (l: Ligne) => (l.origine_id ? origines.get(l.origine_id) : undefined);
+  /** Moins de meubles qu'à l'entrée, ou un état plus dégradé. */
+  const ecart = (l: Ligne) => { const o = origine(l); return !!o && (l.quantite < o.quantite || (!!l.etat && !!o.etat && (RANG[l.etat] ?? 0) > (RANG[o.etat] ?? 0))); };
   const fiche = (l: Ligne) => (
     <li key={l.id} className="flex flex-col gap-2 rounded-2xl border border-trait bg-surface p-3" data-testid={`mobilier-${l.code_decret ?? 'libre'}`}>
       <div className="flex items-center justify-between gap-3">
-        <span className="min-w-0 font-semibold">{l.libelle}</span>
+        <span className="min-w-0">
+          <span className="block font-semibold">{l.libelle}</span>
+          {origine(l) && <span className={`block text-sm ${ecart(l) ? 'font-semibold text-mauvais' : 'text-discret'}`} data-testid="mobilier-entree">À l’entrée : {origine(l)!.quantite} · {libelleEtat(origine(l)!.etat)}</span>}
+        </span>
         <span className="flex items-center gap-1" role="group" aria-label={`Quantité : ${l.libelle}`}>
-          <button type="button" aria-label="Un de moins" disabled={verrouille || l.quantite <= 1} onClick={() => modifier(l.id, { quantite: l.quantite - 1 })} className="h-11 w-11 rounded-xl border-2 border-trait text-lg font-bold disabled:opacity-40">−</button>
+          <button type="button" aria-label="Un de moins" disabled={verrouille || l.quantite <= (origine(l) ? 0 : 1)} onClick={() => modifier(l.id, { quantite: l.quantite - 1 })} className="h-11 w-11 rounded-xl border-2 border-trait text-lg font-bold disabled:opacity-40">−</button>
           <span className="w-7 text-center font-bold tabular-nums">{l.quantite}</span>
           <button type="button" aria-label="Un de plus" disabled={verrouille} onClick={() => modifier(l.id, { quantite: l.quantite + 1 })} className="h-11 w-11 rounded-xl border-2 border-trait text-lg font-bold">+</button>
         </span>
@@ -62,7 +76,7 @@ export function EdlInventaire() {
           );
         })}
       </div>
-      {!verrouille && <button type="button" className="self-start text-sm font-semibold text-hs underline-offset-4 hover:underline" onClick={() => retirer(l.id)}>{l.code_decret ? 'Absent du logement' : 'Retirer'}</button>}
+      {!verrouille && !origine(l) && <button type="button" className="self-start text-sm font-semibold text-hs underline-offset-4 hover:underline" onClick={() => retirer(l.id)}>{l.code_decret ? 'Absent du logement' : 'Retirer'}</button>}
     </li>
   );
 

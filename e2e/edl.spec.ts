@@ -1,3 +1,4 @@
+import { signerLesEntrees } from './base';
 import { expect, test, type Page } from '@playwright/test';
 
 const email = `zzrec-edl-${Date.now()}@constatio.test`;
@@ -141,7 +142,15 @@ test('sortie : repart de l’entrée et affiche l’état d’origine', async ({
   await connecter(page);
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
   await page.getByLabel(/^Sortie/).check();
+  // Un brouillon d'entrée ne sert pas de référence : seule une entrée signée est proposée.
+  await expect(page.getByTestId('aucune-entree')).toBeVisible();
+  await expect(page.getByLabel(/Repartir de l’état des lieux d’entrée/)).toHaveCount(0);
+  signerLesEntrees(email);
+  await page.reload();
+  await page.getByLabel(/^Sortie/).check();
   await expect(page.getByLabel(/Repartir de l’état des lieux d’entrée/)).toBeChecked();
+  // La liste dit de quelle entrée il s'agit : logement, date, locataire.
+  await expect(page.getByLabel('État des lieux d’entrée', { exact: true }).locator('option').nth(1)).toHaveText(/ZZREC T2 Balances — \d{2}\/\d{2}\/\d{4} — Hugo ZZREC Marty/);
   await page.getByLabel('État des lieux d’entrée', { exact: true }).selectOption({ index: 1 });
   await page.getByRole('button', { name: 'Créer le brouillon' }).click();
   await expect(page).toHaveURL(/\/app\/edl\/[0-9a-f-]{36}$/);
