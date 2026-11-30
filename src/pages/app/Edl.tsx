@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Alerte, Bouton, Carte, Champ, Liste, classesBouton } from '../../components/ui';
+import { Alerte, Bouton, Carte, Champ, Liste, Squelette, classesBouton } from '../../components/ui';
 import { STATUTS_EDL, TYPES_EDL, avancement, avecEtatEntree, chargerEdl, completerBrouillonRecu, controlerEdl, elementsDePiece, type Element, type Logement, type Partie, type Piece, type StatutEdl, type TypeEdl } from '../../lib/edl';
 import { ChampDate } from '../../components/ChampDate';
 import { local } from '../../lib/local';
@@ -38,13 +38,13 @@ export function Edl() {
   const [controle, setControle] = useState<Awaited<ReturnType<typeof controlerEdl>>>(null);
 
   const charger = useCallback(async () => {
-    const fiche = await chargerEdl(id!);
+    const fiche = await chargerEdl(id!, () => void charger());
     if (!fiche) return setIntrouvable(true);
     await completerBrouillonRecu(fiche.edl);
     // L'entrée de référence est gardée sur l'appareil : la sortie l'affichera même sans réseau.
     const lire = async () => setElements(await avecEtatEntree(await local.lister<Element>('edl_elements', 'edl_id', id!), fiche.edl.entree_id));
     // Une fois l'entrée arrivée, on relit : « à signaler » ne compte que ce qui s'est dégradé depuis.
-    if (fiche.edl.entree_id) void local.tirerEdl(fiche.edl.entree_id).then(async () => { await lire(); setControle(await controlerEdl(id!)); }).catch(() => undefined);
+    if (fiche.edl.entree_id) void local.tirerEdl(fiche.edl.entree_id).then(async (r) => { if (r === 'a_jour') { await lire(); setControle(await controlerEdl(id!)); } }).catch(() => undefined);
     setEdl({ ...fiche.edl, logements: fiche.logement });
     setPieces(await local.lister<Piece>('edl_pieces', 'edl_id', id!));
     await lire();
@@ -54,7 +54,7 @@ export function Edl() {
   useEffect(() => { void charger(); }, [charger]);
 
   if (introuvable) return <Alerte>Cet état des lieux n’existe pas ou ne vous est pas accessible. <Link to="/app" className="font-semibold underline">Revenir à la liste</Link></Alerte>;
-  if (!edl || !controle) return <p className="text-center text-discret">Chargement…</p>;
+  if (!edl || !controle) return <Squelette lignes={8} />;
 
   const verrouille = edl.statut !== 'brouillon';
   const global = avancement(elements);
@@ -153,7 +153,7 @@ export function Edl() {
               <Link to={`pieces/${p.id}`} className="tuile flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border border-trait bg-surface px-4 py-2 hover:border-marque">
                 <span className="min-w-0 truncate font-semibold">{p.nom}</span>
                 <span className={`whitespace-nowrap text-sm font-semibold tabular-nums ${finie ? 'text-neuf' : 'text-discret'}`}>
-                  {av.aSignaler > 0 && <span className="mr-2 text-hs">{av.aSignaler} à signaler</span>}
+                  {av.aSignaler > 0 && <span className="text-hs">{av.aSignaler} à signaler · </span>}
                   {finie ? 'Fait' : `${av.faits} / ${av.total}`}
                 </span>
               </Link>

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { EnteteEdl, useVerrou } from '../../components/EnteteEdl';
 import { Bouton, Carte, Champ, Liste, classesBouton } from '../../components/ui';
 import { Photos } from '../../components/Photos';
+import { assurerLocal } from '../../lib/edl';
 import { local } from '../../lib/local';
 import type { Photo } from '../../lib/photos';
 
@@ -27,9 +28,11 @@ export function EdlCles() {
   const [organisationId, setOrganisationId] = useState('');
   const [sortie, setSortie] = useState(false);
   const minuteurs = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const touche = useRef(false);
 
   const charger = useCallback(async () => {
-    await local.tirerEdl(id);
+    // Si le serveur apporte du neuf (saisie faite sur un autre appareil), on relit — sauf si l'on a déjà commencé à saisir ici.
+    await assurerLocal(id, () => { if (!touche.current) void charger(); });
     setCles(await local.lister<Cle>('edl_cles', 'edl_id', id));
     setPhotos((await local.lister<Photo>('edl_photos', 'edl_id', id)).filter((p) => p.objet === 'cles'));
     const edl = await local.lire<{ organisation_id: string; type: string }>('edl', id);
@@ -46,12 +49,14 @@ export function EdlCles() {
     setCles([...cles!, ligne]);
   }
   async function modifier(cleId: string, champs: Partial<Cle>) {
+    touche.current = true;
     setCles((l) => l!.map((c) => (c.id === cleId ? { ...c, ...champs } : c)));
     await local.modifier('edl_cles', cleId, champs, 'Clé');
   }
   // La destination s'enregistre peu après la dernière frappe, sans attendre que
   // l'on quitte le champ : sur téléphone, on passe souvent à l'écran suivant sans le faire.
   function saisirDestination(cleId: string, destination: string) {
+    touche.current = true;
     setCles((l) => l!.map((c) => (c.id === cleId ? { ...c, destination } : c)));
     clearTimeout(minuteurs.current.get(cleId));
     minuteurs.current.set(cleId, setTimeout(() => void local.modifier('edl_cles', cleId, { destination: destination.trim() }, 'Clé'), 300));

@@ -146,10 +146,10 @@ export function NouvelEdl() {
             <span><span className="block font-semibold">Repartir de l’état des lieux d’entrée</span><span className="block text-sm text-discret">Mêmes pièces, mêmes éléments, mêmes parties.</span></span>
           </label>
         )}
-        <div className={`${choix} border-trait opacity-60`}>
-          <span className="mt-1 h-4 w-4 rounded-full border border-trait" aria-hidden="true" />
-          <span><span className="block font-semibold">Importer un bail Signabail</span><span className="block text-sm text-discret">Bientôt disponible.</span></span>
-        </div>
+        {/* Rien à importer : un bail signé sur Signabail crée lui-même le brouillon pré-rempli. */}
+        <p className="rounded-xl border border-trait px-3 py-2 text-sm text-discret" data-testid="info-signabail">
+          <span className="font-semibold text-encre">Bail signé sur Signabail ?</span> Le brouillon pré-rempli (parties, adresse, pièces) arrive tout seul dans « Mes états des lieux » : il n’y a rien à importer.
+        </p>
       </fieldset>
 
       {type === 'sortant' && depart !== 'entree' && (
@@ -170,7 +170,7 @@ export function NouvelEdl() {
       {depart === 'existant' && (
         <Liste id="logement" libelle="Logement" value={logementId} onChange={(e) => setLogementId(e.target.value)}>
           <option value="">Choisir…</option>
-          {logements.map((l) => <option key={l.id} value={l.id}>{l.libelle} — {l.ville}</option>)}
+          {logements.map((l) => <option key={l.id} value={l.id}>{l.libelle} — {[l.adresse, [l.code_postal, l.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ')}</option>)}
         </Liste>
       )}
 

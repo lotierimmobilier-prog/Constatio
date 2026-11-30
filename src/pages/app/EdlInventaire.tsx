@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { EnteteEdl, useVerrou } from '../../components/EnteteEdl';
 import { Bouton, Champ } from '../../components/ui';
 import { MOBILIER_DECRET } from '../../lib/controles';
+import { assurerLocal } from '../../lib/edl';
 import { local } from '../../lib/local';
 import { ETATS, libelleEtat, type Etat } from '../../lib/trame';
 
@@ -15,12 +16,13 @@ export function EdlInventaire() {
   // Sortie repartie d'une entrée : l'état et la quantité constatés à l'entrée, par meuble.
   const [origines, setOrigines] = useState<Map<string, Ligne>>(new Map());
 
+  const touche = useRef(false);
   const charger = useCallback(async () => {
-    await local.tirerEdl(id);
+    await assurerLocal(id, () => { if (!touche.current) void charger(); });
     setLignes(await local.lister<Ligne>('edl_inventaire', 'edl_id', id));
     const edl = await local.lire<{ entree_id: string | null }>('edl', id);
     if (edl?.entree_id) {
-      await local.tirerEdl(edl.entree_id).catch(() => undefined);
+      await assurerLocal(edl.entree_id).catch(() => undefined);
       setOrigines(new Map((await local.lister<Ligne>('edl_inventaire', 'edl_id', edl.entree_id)).map((l) => [l.id, l])));
     }
   }, [id]);
@@ -35,6 +37,7 @@ export function EdlInventaire() {
     setLignes([...lignes!, ...ajoutees]);
   }
   async function modifier(ligneId: string, champs: Partial<Ligne>) {
+    touche.current = true;
     setLignes((l) => l!.map((x) => (x.id === ligneId ? { ...x, ...champs } : x)));
     await local.modifier('edl_inventaire', ligneId, champs, 'Inventaire');
   }

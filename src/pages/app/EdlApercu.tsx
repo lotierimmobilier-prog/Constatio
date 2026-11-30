@@ -25,7 +25,7 @@ export function EdlApercu() {
   const [renonce, setRenonce] = useState(false);
 
   const charger = useCallback(async () => {
-    const fiche = await chargerEdl(id);
+    const fiche = await chargerEdl(id, () => void charger());
     if (!fiche) return setEtat('introuvable');
     setEdl(fiche.edl);
     setLogement(fiche.logement);

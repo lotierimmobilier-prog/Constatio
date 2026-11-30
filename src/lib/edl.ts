@@ -152,8 +152,21 @@ export interface EdlLigne {
 }
 
 /** Met à jour la copie locale si le réseau le permet, puis la lit. null : inconnu de l'appareil. */
-export async function chargerEdl(id: string): Promise<{ edl: EdlLigne; logement: Logement } | null> {
-  await local.tirerEdl(id);
+/**
+ * Garantit qu'une copie de l'état des lieux est sur l'appareil.
+ * Si elle y est déjà, on n'attend PAS le réseau : l'écran s'affiche tout de suite avec la copie locale,
+ * la mise à jour suit en arrière-plan et `siChange` n'est appelé que si le serveur apporte du neuf.
+ * (Avant, chaque écran attendait l'envoi des photos en file puis une relecture complète : 6 à 10 s.)
+ */
+export async function assurerLocal(id: string, siChange?: () => void): Promise<void> {
+  const present = !!(await local.lire('edl', id)) && (await local.lister('edl_pieces', 'edl_id', id)).length > 0;
+  if (!present) { await local.tirerEdl(id); return; }
+  if (local.estFrais(id)) return;
+  void local.tirerEdl(id).then((r) => { if (r === 'a_jour' || r === 'absent') siChange?.(); }).catch(() => undefined);
+}
+
+export async function chargerEdl(id: string, siChange?: () => void): Promise<{ edl: EdlLigne; logement: Logement } | null> {
+  await assurerLocal(id, siChange);
   const edl = await local.lire<EdlLigne>('edl', id);
   const logement = edl && (await local.lire<Logement>('logements', edl.logement_id));
   return edl && logement ? { edl, logement } : null;
@@ -368,6 +381,11 @@ export function libelleEntree(x: { date_edl: string; logements: { libelle: strin
   return [x.logements?.libelle ?? 'Logement', new Date(x.date_edl).toLocaleDateString('fr-FR'), x.locataires || 'locataire non renseigné'].join(' — ');
 }
 /** Les locataires d'un état des lieux, lus sur l'appareil ; à défaut (jamais ouvert ici), sur le serveur. */
+/** « Hugo Marty, Léa Marty » : les locataires nommés d'une liste de parties, dans leur ordre. Vide s'il n'y en a pas. */
+export function nommerLocataires(parties: Pick<Partie, 'role' | 'prenom' | 'nom' | 'ordre'>[]): string {
+  return parties.filter((p) => p.role === 'locataire').sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0))
+    .map((p) => [p.prenom, p.nom].map((x) => x?.trim()).filter(Boolean).join(' ')).filter(Boolean).join(', ');
+}
 export async function nomsLocataires(edlId: string): Promise<string> {
   const nommer = (l: Pick<Partie, 'prenom' | 'nom'>[]) => l.map((p) => [p.prenom, p.nom].filter(Boolean).join(' ')).filter(Boolean).join(', ');
   let parties = (await local.lister<Partie>('edl_parties', 'edl_id', edlId)).filter((p) => p.role === 'locataire');

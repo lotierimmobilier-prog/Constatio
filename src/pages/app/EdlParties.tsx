@@ -22,7 +22,7 @@ export function EdlParties() {
   const [charge, setCharge] = useState(false);
 
   const charger = useCallback(async () => {
-    const fiche = await chargerEdl(id!);
+    const fiche = await chargerEdl(id!, () => void charger());
     setParties(await local.lister<Partie>('edl_parties', 'edl_id', id!));
     if (fiche) {
       setType(fiche.edl.type);

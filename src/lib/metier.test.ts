@@ -106,3 +106,33 @@ describe('compteurs', () => {
     expect(ABSENCE_COMPTEUR.electricite).toBe('Pas de compteur individuel');
   });
 });
+
+import { enCoursDePhrase, photosObligatoires } from './controles';
+import { nommerLocataires } from './edl';
+
+describe('ergonomie', () => {
+  it('met une initiale en minuscule sans toucher aux unités ni aux sigles', () => {
+    expect(enCoursDePhrase('Réfrigérateur et congélateur (−6 °C au plus)')).toBe('réfrigérateur et congélateur (−6 °C au plus)');
+    expect(enCoursDePhrase('VMC / aération')).toBe('VMC / aération');
+    expect(enCoursDePhrase('Sol')).toBe('sol');
+  });
+  it('annonce les photos obligatoires dès le début de la visite', () => {
+    const d: DonneesControle = {
+      type: 'entrant', meuble: false, sansCompteurs: false, entreeConnue: false, parties: [], pieces: [], cles: [], inventaire: [],
+      compteurs: [{ type: 'gaz', absent: true, index_1: null, index_2: null, double_tarif: false, numero: null }],
+      elements: [{ id: 'd', piece_id: 'p', libelle: 'Détecteur de fumée', categorie: 'daaf', etat: null, observations: null }, { id: 'v', piece_id: 'p', libelle: 'VMC', categorie: 'vmc', etat: 'sans_objet', observations: null }],
+      photos: [{ element_id: null, compteur_type: 'electricite' }],
+    };
+    const p = photosObligatoires(d);
+    expect(p.map((x) => x.libelle)).toEqual(['Compteurs', 'Trousseau de clés', 'Détecteur de fumée']); // VMC déclarée absente : rien à photographier
+    expect(p[0]).toMatchObject({ faite: false, detail: 'une photo par compteur relevé (1 sur 3)' });
+    expect(p.every((x) => !x.faite)).toBe(true);
+    d.photos.push({ element_id: 'd', compteur_type: null }, { element_id: null, compteur_type: null, objet: 'cles' });
+    expect(photosObligatoires(d).filter((x) => x.faite).map((x) => x.libelle)).toEqual(['Trousseau de clés', 'Détecteur de fumée']);
+    expect(photosObligatoires({ ...d, sansCompteurs: true }).map((x) => x.libelle)).not.toContain('Compteurs');
+  });
+  it('titre une carte par le nom des locataires', () => {
+    expect(nommerLocataires([{ role: 'bailleur', prenom: 'Claire', nom: 'Vidal', ordre: 0 }, { role: 'locataire', prenom: 'Léa', nom: 'Marty', ordre: 2 }, { role: 'locataire', prenom: 'Hugo', nom: 'Marty', ordre: 1 }])).toBe('Hugo Marty, Léa Marty');
+    expect(nommerLocataires([{ role: 'bailleur', prenom: '', nom: 'Vidal', ordre: 0 }])).toBe('');
+  });
+});

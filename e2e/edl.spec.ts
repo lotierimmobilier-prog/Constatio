@@ -96,6 +96,8 @@ test('visite d’une pièce : états, détail, élément ajouté, enregistrement
   await page.getByRole('link', { name: '← Toutes les pièces' }).click();
   await expect(page.getByTestId('avancement')).toContainText('4 éléments sur');
   await expect(page.getByTestId('avancement')).toContainText('2 à signaler');
+  // Dans la liste des pièces, le compteur et l'avancement ne sont pas collés (« 2 à signaler · 4 / 12 »).
+  await expect(page.getByRole('listitem').filter({ hasText: 'Séjour' })).toContainText(/2 à signaler · \d/);
   await photo(page, '7-vue-ensemble');
 });
 
@@ -175,6 +177,70 @@ test('parties : bailleur repris du compte, locataire ajouté', async ({ page }) 
   await page.getByRole('link', { name: '← Retour à l’état des lieux' }).click();
   await expect(page.getByText('Locataire : Hugo ZZREC Marty')).toBeVisible();
 });
+
+test('ergonomie : ouverture immédiate, légende, photos annoncées, affichage à 375 px', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const sansDebordement = async (ou: string) => expect(await page.evaluate(() => document.documentElement.scrollWidth), `défilement horizontal : ${ou}`).toBeLessThanOrEqual(375);
+  await connecter(page);
+  // La carte porte le nom du locataire ; le logement reste lisible dessous.
+  const carte = page.getByRole('link', { name: /ZZREC T2 Balances/ });
+  await expect(carte.getByTestId('titre-edl')).toHaveText('Hugo ZZREC Marty');
+  await sansDebordement('liste');
+
+  // Première ouverture sur ce navigateur : l'état des lieux descend du serveur.
+  await carte.click();
+  await expect(page.getByRole('heading', { name: 'ZZREC T2 Balances' })).toBeVisible();
+  await sansDebordement('vue d’ensemble');
+  await page.getByRole('link', { name: '← Mes états des lieux' }).click();
+  await expect(carte).toBeVisible();
+
+  // Réseau très lent (3 s par requête) : l'écran s'ouvre quand même en moins d'une seconde, depuis l'appareil.
+  await page.route('**/rest/v1/**', async (route) => { await new Promise((r) => setTimeout(r, 3000)); await route.continue(); });
+  let depart = Date.now();
+  await carte.click();
+  await expect(page.getByRole('heading', { name: 'ZZREC T2 Balances' })).toBeVisible();
+  expect(Date.now() - depart, 'ouverture de l’état des lieux').toBeLessThan(1000);
+  depart = Date.now();
+  await page.getByRole('link', { name: /Séjour/ }).click();
+  await expect(page.getByRole('heading', { name: 'Séjour' })).toBeVisible();
+  expect(Date.now() - depart, 'ouverture d’une pièce').toBeLessThan(1000);
+  await page.unroute('**/rest/v1/**');
+
+  // Légende en tête de pièce, six choix, rien qui dépasse à 375 px.
+  await expect(page.getByTestId('legende')).toContainText('N Neuf');
+  await expect(page.getByTestId('legende')).toContainText('Abs. Absent / Sans objet');
+  await expect(element(page, 'sol').getByRole('button', { name: 'Bon état' })).toHaveAttribute('title', 'Bon état');
+  await sansDebordement('pièce');
+  // On n'« essaie » pas un sol ; une prise, si.
+  await element(page, 'sol').getByRole('button', { name: /Note|Détail/ }).click();
+  await expect(page.getByText('Essayé sur place')).toHaveCount(0);
+  await element(page, 'sol').getByRole('button', { name: 'Fermer' }).click();
+  await element(page, 'electricite').getByRole('button', { name: 'Détail' }).click();
+  await expect(page.getByText('Essayé sur place')).toBeVisible();
+  await sansDebordement('détail d’un élément');
+
+  // Les photos obligatoires sont annoncées dès l'écran des contrôles.
+  await page.getByRole('link', { name: '← Toutes les pièces' }).click();
+  await page.getByTestId('lien-controles').click();
+  const annonce = page.getByTestId('photos-obligatoires');
+  for (const libelle of ['Compteurs', 'Trousseau de clés', 'Détecteur de fumée', 'VMC / aération']) await expect(annonce).toContainText(libelle);
+  await expect(annonce).toContainText('À prendre');
+  // « −6 °C » garde sa majuscule dans la liste du mobilier manquant.
+  await expect(page.getByText(/−6 °C|- ?6 °C/).first()).toBeVisible();
+  await sansDebordement('contrôles');
+  for (const etape of ['parties', 'compteurs', 'cles', 'inventaire']) {
+    await page.goto(page.url().replace(/\/edl\/([0-9a-f-]{36}).*$/, `/edl/$1/${etape}`));
+    await expect(page.getByRole('link', { name: '← Retour à l’état des lieux' })).toBeVisible();
+    await sansDebordement(etape);
+  }
+
+  // Signabail : plus de « Bientôt disponible » ; le brouillon arrive tout seul.
+  await page.goto('/app/edl/nouveau');
+  await expect(page.getByTestId('info-signabail')).toContainText('il n’y a rien à importer');
+  await expect(page.getByText('Bientôt disponible')).toHaveCount(0);
+  await sansDebordement('nouvel état des lieux');
+});
+
 
 test('sortie : repart de l’entrée et affiche l’état d’origine', async ({ page }) => {
   await connecter(page);

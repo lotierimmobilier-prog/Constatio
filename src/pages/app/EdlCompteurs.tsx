@@ -37,9 +37,11 @@ export function EdlCompteurs() {
   // La dernière saisie connue, lue au moment d'enregistrer : deux champs quittés coup sur coup ne s'écrasent pas.
   const courantes = useRef<Record<TypeCompteur, Ligne> | null>(null);
 
+  const touche = useRef(false);
   useEffect(() => {
-    void (async () => {
-      const fiche = await chargerEdl(id);
+    const lire = async () => {
+      // Le serveur apporte du neuf : on relit, sauf si une saisie a déjà commencé ici (elle ne doit pas être écrasée).
+      const fiche = await chargerEdl(id, () => { if (!touche.current) void lire(); });
       setOrganisationId(fiche?.edl.organisation_id ?? '');
       setPhotos((await local.lister<Photo>('edl_photos', 'edl_id', id)).filter((p) => p.compteur_type));
       const data = await local.lister<{ type: TypeCompteur; absent: boolean; collectif?: boolean; verifie?: boolean; numero: string | null; double_tarif: boolean; index_1: number | null; index_2: number | null; emplacement: string | null }>('edl_compteurs', 'edl_id', id);
@@ -48,7 +50,8 @@ export function EdlCompteurs() {
         depart[c.type] = { absent: c.absent, collectif: !!c.collectif, verifie: !!c.verifie, numero: c.numero ?? '', double_tarif: c.double_tarif, index_1: fr(c.index_1), index_2: fr(c.index_2), emplacement: c.emplacement ?? '' };
       courantes.current = depart;
       setLignes(depart);
-    })();
+    };
+    void lire();
   }, [id]);
 
   if (!lignes) return <p className="text-center text-discret">Chargement…</p>;
@@ -63,6 +66,7 @@ export function EdlCompteurs() {
     setEtat((x) => ({ ...x, [type]: Object.keys(e).length ? 'saisie' : 'ok' }));
   }
   const changer = (type: TypeCompteur, champs: Partial<Ligne>, sauver = false) => {
+    touche.current = true;
     const base = courantes.current ?? lignes!;
     const suivantes = { ...base, [type]: { ...base[type], ...champs } };
     courantes.current = suivantes;

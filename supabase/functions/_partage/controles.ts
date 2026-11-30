@@ -118,6 +118,31 @@ export const ABSENCE_COMPTEUR: Record<TypeCompteur, string> = {
   chauffage: 'Chauffage individuel : rien à relever ici',
 };
 
+/** « Réfrigérateur (−6 °C) » → « réfrigérateur (−6 °C) » : seule l'initiale passe en minuscule ; un sigle (« VMC ») reste tel quel. */
+export const enCoursDePhrase = (s: string): string => (/^\p{Lu}\p{Ll}/u.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+
+export interface PhotoObligatoire { libelle: string; faite: boolean; detail: string }
+/**
+ * Les photos sans lesquelles le document ne peut pas être généré, annoncées dès le début de la visite :
+ * chaque compteur relevé, le trousseau de clés, le détecteur de fumée, la ventilation.
+ */
+export function photosObligatoires(d: DonneesControle): PhotoObligatoire[] {
+  const liste: PhotoObligatoire[] = [];
+  const a = (element_id: string) => d.photos.some((ph) => ph.element_id === element_id);
+  if (!d.sansCompteurs) {
+    const aRelever = COMPTEURS.filter((c) => { const r = d.compteurs.find((x) => x.type === c.type); return !r || (!r.absent && !r.collectif); });
+    const faites = aRelever.filter((c) => d.photos.some((ph) => ph.compteur_type === c.type)).length;
+    liste.push({ libelle: 'Compteurs', faite: faites === aRelever.length, detail: aRelever.length ? `une photo par compteur relevé (${faites} sur ${aRelever.length})` : 'aucun compteur individuel à relever' });
+  }
+  liste.push({ libelle: 'Trousseau de clés', faite: d.photos.some((ph) => ph.objet === 'cles'), detail: 'toutes les clés, badges et télécommandes ensemble' });
+  const existe = (e: DonneesControle['elements'][number]) => e.etat !== 'sans_objet';
+  const daaf = d.elements.filter((x) => x.categorie === 'daaf' && existe(x));
+  if (daaf.length) liste.push({ libelle: 'Détecteur de fumée', faite: daaf.every((e) => a(e.id)), detail: 'une photo de chaque détecteur' });
+  const vmc = d.elements.filter((x) => x.categorie === 'vmc' && existe(x));
+  if (vmc.length) liste.push({ libelle: 'VMC / aération', faite: vmc.some((e) => a(e.id)), detail: 'une photo au moins dans le logement' });
+  return liste;
+}
+
 const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
 export function controler(d: DonneesControle, maintenant: Date = new Date()): Alerte[] {
@@ -181,10 +206,10 @@ export function controler(d: DonneesControle, maintenant: Date = new Date()): Al
     // Sortie : un élément déjà mauvais à l'entrée et resté tel n'appelle ni observation ni photo nouvelles.
     const muets = els.filter((x) => estASignaler(x) && !x.observations?.trim());
     if (muets.length)
-      conseil(`${p.nom} : ${muets.map((x) => x.libelle.toLowerCase()).join(', ')} en mauvais état sans observation. Décrivez le défaut : c’est ce qui fera preuve.`, `pieces/${p.id}`, 'Ouvrir la pièce');
+      conseil(`${p.nom} : ${muets.map((x) => enCoursDePhrase(x.libelle)).join(', ')} en mauvais état sans observation. Décrivez le défaut : c’est ce qui fera preuve.`, `pieces/${p.id}`, 'Ouvrir la pièce');
     const sansPhoto = els.filter((x) => estASignaler(x) && !d.photos.some((ph) => ph.element_id === x.id));
     if (sansPhoto.length)
-      conseil(`${p.nom} : ${sansPhoto.map((x) => x.libelle.toLowerCase()).join(', ')} en mauvais état sans photo. Une photo datée appuie la description.`, `pieces/${p.id}`, 'Ouvrir la pièce');
+      conseil(`${p.nom} : ${sansPhoto.map((x) => enCoursDePhrase(x.libelle)).join(', ')} en mauvais état sans photo. Une photo datée appuie la description.`, `pieces/${p.id}`, 'Ouvrir la pièce');
   }
 
   // Compteurs : chacun est relevé, ou déclaré absent. Jamais laissé vide.
@@ -220,7 +245,7 @@ export function controler(d: DonneesControle, maintenant: Date = new Date()): Al
     bloquant('Une clé n’a pas de destination ou de nombre.', 'cles', 'Aller aux clés');
   if (d.type === 'sortant') {
     const manquantes = d.cles.filter((k) => k.nombre_entree != null && k.nombre < k.nombre_entree);
-    if (manquantes.length) conseil(`Clés : ${manquantes.map((k) => `${k.destination.trim().toLowerCase() || 'une clé'} (${k.nombre} sur ${k.nombre_entree})`).join(', ')} non restituées en totalité. L’écart figure sur le document.`, 'cles', 'Aller aux clés');
+    if (manquantes.length) conseil(`Clés : ${manquantes.map((k) => `${enCoursDePhrase(k.destination.trim()) || 'une clé'} (${k.nombre} sur ${k.nombre_entree})`).join(', ')} non restituées en totalité. L’écart figure sur le document.`, 'cles', 'Aller aux clés');
   }
   // La photo du trousseau prouve ce qui a été remis : elle est exigée dès qu'une clé est décrite.
   if (d.cles.length && !d.photos.some((ph) => ph.objet === 'cles'))
@@ -231,7 +256,7 @@ export function controler(d: DonneesControle, maintenant: Date = new Date()): Al
     const presents = new Set(d.inventaire.map((i) => i.code_decret));
     const manquants = MOBILIER_DECRET.filter((m) => !presents.has(m.code));
     if (manquants.length)
-      bloquant(`Meublé : il manque ${manquants.map((m) => m.libelle.toLowerCase()).join(' ; ')} (décret n° 2015-981).`, 'inventaire', 'Compléter l’inventaire');
+      bloquant(`Meublé : il manque ${manquants.map((m) => enCoursDePhrase(m.libelle)).join(' ; ')} (décret n° 2015-981).`, 'inventaire', 'Compléter l’inventaire');
   }
   return a;
 }
