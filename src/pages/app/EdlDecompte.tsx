@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ChampDate } from '../../components/ChampDate';
 import { EnteteEdl } from '../../components/EnteteEdl';
 import { Alerte, Bouton, Carte, Champ, Liste } from '../../components/ui';
-import { bilan, centimes, decomptePdf, degradations, euros, recalculer, type LigneGrille, type Retenue } from '../../lib/decompte';
+import { bilan, centimes, decomptePdf, degradations, euros, messageDelai, recalculer, type LigneGrille, type Retenue } from '../../lib/decompte';
 import { chargerEdl, type EdlLigne, type Element, type Logement, type Partie, type Piece } from '../../lib/edl';
 import { local } from '../../lib/local';
 import { supabase } from '../../lib/supabase';
@@ -154,7 +154,7 @@ export function EdlDecompte() {
 
       <Carte className="lg:col-span-2">
         <h2 className="text-lg font-bold">Retenues</h2>
-        {retenues.length === 0 && <p className="text-sm text-discret">Aucune retenue. Sans retenue ni dégradation, le dépôt se restitue en entier, dans le mois.</p>}
+        {retenues.length === 0 && <p className="text-sm text-discret">Aucune retenue pour l’instant.</p>}
         <ul className="flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:items-start">
           {retenues.map((r) => {
             const ligneGrille = grille.find((g) => g.id === r.ligne_grille_id);
@@ -169,7 +169,7 @@ export function EdlDecompte() {
                 </Liste>
                 {ligneGrille && (
                   <Champ id={`age-${r.id}`} libelle="Âge de l’élément à la sortie (années)" inputMode="decimal" defaultValue={r.age_ans === null ? '' : String(r.age_ans).replace('.', ',')} placeholder="4"
-                    aide={`Franchise de ${ligneGrille.franchise_ans} an${ligneGrille.franchise_ans > 1 ? 's' : ''}, ${ligneGrille.part_residuelle_pct} % restent toujours à la charge du locataire.`}
+                    aide={`${ligneGrille.franchise_ans > 0 ? `Aucune vétusté pendant ${ligneGrille.franchise_ans > 1 ? `les ${ligneGrille.franchise_ans} premières années` : 'la première année'}` : 'La vétusté court dès la première année'} ; ${ligneGrille.part_residuelle_pct} % restent toujours à la charge du locataire.`}
                     onBlur={(e) => { const v = e.target.value.trim().replace(',', '.'); const n = v === '' ? null : Number(v); if (n === null || (Number.isFinite(n) && n >= 0 && n < 200)) void modifier(r.id, { age_ans: n === null ? null : Math.round(n * 10) / 10 }); }} />
                 )}
                 <p className="flex items-baseline justify-between gap-3 border-t border-trait pt-2 text-sm">
@@ -205,10 +205,9 @@ export function EdlDecompte() {
           <span className="font-titre text-3xl font-bold tabular-nums" data-testid="a-restituer">{euros(b.aRestituer)}</span>
         </p>
         {b.resteDu > 0 && <Alerte ton="info">Les sommes dues dépassent le dépôt : il reste {euros(b.resteDu)} à réclamer au locataire.</Alerte>}
-        <p className="text-sm" data-testid="delai">
-          À restituer au plus tard le <span className="font-semibold">{jour(b.dateLimite)}</span> : {b.conforme ? 'un mois après la remise des clés, la sortie étant conforme à l’entrée' : 'deux mois après la remise des clés, la sortie n’étant pas conforme à l’entrée'} (loi du 6 juillet 1989, article 22).
-        </p>
-        <Bouton onClick={telecharger} data-testid="telecharger-decompte">Télécharger le décompte (PDF)</Bouton>
+        {/* Le seul endroit où le délai est annoncé — et seulement une fois le dépôt saisi. */}
+        <p className={`text-sm ${b.depot > 0 ? '' : 'font-semibold text-usage'}`} data-testid="delai">{messageDelai(b, jour)}</p>
+        <Bouton onClick={telecharger} disabled={b.depot <= 0} data-testid="telecharger-decompte">Télécharger le décompte (PDF)</Bouton>
         <p className="text-sm text-discret">Envoyez-le au locataire avec les devis ou factures. Passé le délai, le dépôt restant dû est majoré de 10 % du loyer mensuel par mois de retard commencé.</p>
       </Carte>
     </>

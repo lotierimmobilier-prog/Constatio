@@ -40,19 +40,22 @@ test('bail généré sur Signabail : crédit offert et brouillon pré-rempli', a
 
   await expect(page.getByText('Pré-rempli depuis votre bail Signabail')).toBeVisible();
   await expect(page.getByText('Locataire : Hugo ZZREC Marty')).toBeVisible();
+  // La carte « Parties » nomme le bailleur comme le locataire, tous deux reçus du bail.
+  await expect(page.getByTestId('resume-bailleur')).toContainText('Bailleur : ');
+  await expect(page.getByTestId('resume-bailleur')).not.toContainText('à renseigner');
   // Signabail ne transmet que le nombre de pièces : le modèle T2 est posé, avec ses éléments.
   await expect(page.getByRole('listitem')).toHaveCount(7);
-  await expect(page.getByTestId('avancement')).toContainText('0 élément sur 105');
+  await expect(page.getByTestId('avancement')).toContainText('0 élément sur 100');
   await expect(page.getByText('0 équipements obligatoires sur 11')).toBeVisible(); // meublé : inventaire exigé
   await page.getByRole('link', { name: /Salle de bain/ }).click();
-  await expect(page.getByText('Douche et receveur')).toBeVisible();
+  await expect(page.getByTestId('element-douche')).toBeVisible();
   await expect(page.getByTestId('envoi')).toHaveCount(0, { timeout: 15_000 });
 
   // Rouvrir ne double pas la trame, et le serveur a bien reçu les éléments.
   await page.goto('/app');
   await page.getByRole('link', { name: /7 allées Paul-Riquet/ }).click();
-  await expect(page.getByTestId('avancement')).toContainText('0 élément sur 105');
-  expect(sql(`select count(*) from public.edl_elements el join public.edl e on e.id = el.edl_id where e.signabail_bail_id = 'bail-${marque}'`)).toBe('105');
+  await expect(page.getByTestId('avancement')).toContainText('0 élément sur 100');
+  expect(sql(`select count(*) from public.edl_elements el join public.edl e on e.id = el.edl_id where e.signabail_bail_id = 'bail-${marque}'`)).toBe('100');
 });
 
 // ── La liaison réelle : fonctions serveur exécutées, messages et liens signés ───────

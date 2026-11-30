@@ -8,6 +8,7 @@
 // par pièce, puis inventaire du meublé, remarques, signatures, annexe photo.
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import { LOGO_CONSTATIO } from './logo-constatio.ts';
+import { ABSENCE_COMPTEUR } from './controles.ts';
 
 type Etat = 'neuf' | 'bon' | 'usage' | 'mauvais' | 'hors_service' | 'sans_objet' | null;
 
@@ -285,7 +286,7 @@ export async function construireDocument(d: DonneesPdf): Promise<{ octets: Uint8
       [...COMPTEURS, ...(d.compteurs.some((x) => x.type === 'chauffage' && !x.absent) ? [['chauffage', 'Chauffage collectif', ''] as [string, string, string]] : [])].map(([type, libelle, unite]) => {
         const c = d.compteurs.find((x) => x.type === type);
         const valeur = !c ? null : c.double_tarif ? `HP ${c.index_1 !== null ? nombreFr(c.index_1) : '—'} · HC ${c.index_2 !== null ? nombreFr(c.index_2) : '—'} ${unite}` : c.index_1 !== null ? `${nombreFr(c.index_1)} ${unite}`.trim() : null;
-        const index = !c ? 'Non relevé' : c.absent ? 'Pas de compteur individuel'
+        const index = !c ? 'Non relevé' : c.absent ? (ABSENCE_COMPTEUR[type as keyof typeof ABSENCE_COMPTEUR] ?? 'Pas de compteur individuel')
           : c.collectif ? `Compteur collectif${valeur ? ` — ${valeur}` : ''}`
           : `${valeur ?? 'Non relevé'}${c.verifie ? ' — compteur vérifié (eau coulée)' : ''}`;
         return [libelle, index, c?.numero ?? '', c?.emplacement ?? '', numeros((p) => p.compteur_type === type)];

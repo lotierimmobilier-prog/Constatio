@@ -5,7 +5,7 @@ import { Photos } from '../../components/Photos';
 import { Carte, Champ, classesBouton } from '../../components/ui';
 import { chargerEdl } from '../../lib/edl';
 import type { Photo } from '../../lib/photos';
-import { CHAUFFAGE, COMPTEURS, EAU, type TypeCompteur } from '../../lib/controles';
+import { ABSENCE_COMPTEUR, CHAUFFAGE, COMPTEURS, EAU, type TypeCompteur } from '../../lib/controles';
 import { alerteNumero, champsCompteur } from '../../lib/compteurs';
 import { local } from '../../lib/local';
 
@@ -20,13 +20,7 @@ interface Ligne {
   emplacement: string;
 }
 const vide = (): Ligne => ({ absent: false, collectif: false, verifie: false, numero: '', double_tarif: false, index_1: '', index_2: '', emplacement: '' });
-const ABSENCE: Record<TypeCompteur, string> = {
-  electricite: 'Pas de compteur individuel',
-  eau_froide: 'Pas de compteur individuel',
-  eau_chaude: 'Pas de compteur d’eau chaude (ballon ou chaudière individuels, ou collectif sans comptage)',
-  gaz: 'Pas de gaz dans le logement',
-  chauffage: 'Chauffage individuel : rien à relever ici',
-};
+const ABSENCE = ABSENCE_COMPTEUR;
 /** Les quatre énergies du décret, puis le chauffage collectif, facultatif. */
 const CARTES = [...COMPTEURS, CHAUFFAGE];
 const fr = (n: number | null) => (n === null ? '' : String(n).replace('.', ','));

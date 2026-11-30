@@ -34,7 +34,7 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   await page.getByLabel(/J’accepte/).check();
   await page.getByRole('button', { name: 'Créer mon compte' }).click();
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
-  await page.getByText('Garage / parking', { exact: true }).click();
+  await page.locator('label').filter({ hasText: /^Garage \/ parking$/ }).click();
   await page.getByLabel('Adresse', { exact: true }).fill('8 rue de la Signature');
   await page.getByLabel('Code postal').fill('34500');
   await page.getByLabel('Ville').fill('Béziers');

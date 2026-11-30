@@ -26,12 +26,13 @@ const COMMUN: ElementTrame[] = [
 ];
 const SIPHON = e('siphon', 'Siphon et évacuation');
 const JOINTS = e('joints', 'Joints et silicone');
-const VMC = e('vmc', 'VMC / aération');
+// Chaque élément n'est proposé qu'à UN endroit du modèle : la VMC et l'interphone dans « Équipements et
+// sécurité », la boîte aux lettres et le digicode avec les clés et moyens d'accès. Les états des lieux
+// déjà créés gardent leurs lignes : le modèle ne sert qu'à la création.
 
 export const PIECES_TYPES: PieceTrame[] = [
   { id: 'entree', label: 'Entrée', zone: 'interieur', elements: [...COMMUN,
-    e('porte_paliere', 'Porte palière et serrure', 'Nombre de points, cylindre'),
-    e('interphone', 'Interphone / sonnette'), e('placard', 'Placard / penderie')] },
+    e('porte_paliere', 'Porte palière et serrure', 'Nombre de points, cylindre'), e('placard', 'Placard / penderie')] },
   { id: 'sejour', label: 'Séjour', zone: 'interieur', elements: [...COMMUN, e('tringles', 'Tringles et rideaux')] },
   { id: 'cuisine', label: 'Cuisine', zone: 'interieur', elements: [...COMMUN,
     e('plan_travail', 'Plan de travail'), e('meubles_hauts', 'Meubles hauts'), e('meubles_bas', 'Meubles bas et tiroirs'),
@@ -43,15 +44,15 @@ export const PIECES_TYPES: PieceTrame[] = [
     e('baignoire', 'Baignoire'), e('douche', 'Douche et receveur'), e('paroi', 'Paroi / rideau de douche'),
     e('robinet_douche', 'Robinetterie douche / baignoire'), e('lavabo', 'Lavabo / vasque'),
     e('robinet_lavabo', 'Robinetterie du lavabo'), e('meuble_vasque', 'Meuble vasque'), e('miroir', 'Miroir'),
-    SIPHON, JOINTS, e('seche_serviettes', 'Sèche-serviettes'), VMC] },
+    SIPHON, JOINTS, e('seche_serviettes', 'Sèche-serviettes')] },
   { id: 'salle_eau', label: 'Salle d’eau', zone: 'interieur', elements: [...COMMUN,
     e('douche', 'Douche et receveur'), e('paroi', 'Paroi / rideau de douche'), e('robinet_douche', 'Robinetterie de la douche'),
     e('lavabo', 'Lavabo / vasque'), e('robinet_lavabo', 'Robinetterie du lavabo'), e('meuble_vasque', 'Meuble vasque'),
-    e('miroir', 'Miroir'), SIPHON, JOINTS, VMC] },
+    e('miroir', 'Miroir'), SIPHON, JOINTS] },
   { id: 'wc', label: 'WC', zone: 'interieur', elements: [
     e('sol', 'Sol'), e('murs', 'Murs'), e('plafond', 'Plafond'), e('porte', 'Porte'), e('electricite', 'Prises, interrupteurs'),
     e('cuvette', 'Cuvette'), e('abattant', 'Abattant'), e('chasse', 'Chasse d’eau et mécanisme'),
-    e('siphon_wc', 'Siphon et évacuation'), e('lave_mains', 'Lave-mains'), e('robinet_lave_mains', 'Robinetterie du lave-mains'), VMC] },
+    e('siphon_wc', 'Siphon et évacuation'), e('lave_mains', 'Lave-mains'), e('robinet_lave_mains', 'Robinetterie du lave-mains')] },
   { id: 'couloir', label: 'Couloir / dégagement', zone: 'interieur', elements: [...COMMUN, e('placard', 'Placards')] },
   { id: 'bureau', label: 'Bureau', zone: 'interieur', elements: [...COMMUN, e('tringles', 'Tringles et rideaux')] },
   { id: 'buanderie', label: 'Buanderie / cellier', zone: 'interieur', elements: [...COMMUN,
@@ -83,7 +84,7 @@ export const PIECES_TYPES: PieceTrame[] = [
     e('tableau', 'Tableau électrique et disjoncteur', 'Emplacement, étiquetage'),
     e('chauffe_eau', 'Chaudière / chauffe-eau', 'Type, marque, dernier entretien le…'),
     e('clim', 'Climatisation / pompe à chaleur', 'Dernier entretien le…'),
-    e('interphone', 'Interphone / visiophone'), e('digicode', 'Digicode / accès immeuble'), e('bal', 'Boîte aux lettres', 'N° / étiquette')] },
+    e('interphone', 'Interphone / sonnette / visiophone')] },
   { id: 'autre', label: 'Autre pièce', zone: 'interieur', elements: COMMUN },
 ];
 
@@ -105,7 +106,43 @@ export function typeDepuisNom(nom: string): string {
 
 /** Intitulé de la précision attendue pour un élément de la trame, s'il y en a une. */
 export const detailAttendu = (typePiece: string | null, categorie: string): string | undefined =>
-  pieceType(typePiece).elements.find((x) => x.id === categorie)?.detail;
+  pieceType(typePiece).elements.find((x) => x.id === categorie)?.detail ?? (typePiece === 'equipements' ? DETAILS_ANCIENS[categorie] : undefined);
+/** Éléments retirés du modèle mais présents dans les états des lieux déjà créés : leur précision reste saisissable. */
+const DETAILS_ANCIENS: Record<string, string> = { bal: 'N° / étiquette' };
+
+/**
+ * Ce qui peut ne pas exister dans un logement : « Le reste est en bon état » ne les note jamais d'office.
+ * Chacun se constate un par un — son état, ou « Absent ».
+ */
+const PEUT_MANQUER = new Set([
+  'volets', 'chauffage', 'placard', 'tringles',
+  'baignoire', 'douche', 'paroi', 'meuble_vasque', 'seche_serviettes', 'lave_mains', 'robinet_lave_mains',
+  'hotte', 'plaques', 'raccordements',
+  'detecteur_gaz', 'vmc', 'fibre', 'chauffe_eau', 'clim', 'interphone', 'digicode', 'bal',
+  'arbres', 'massifs', 'potager', 'invasives', 'arrosage', 'portail', 'abri', 'eau_compost', 'robinet', 'volet', 'volets_ext',
+]);
+export const peutManquer = (categorie: string): boolean => PEUT_MANQUER.has(categorie);
+
+/** « Chambre » existe déjà → « Chambre 2 » ; « Chambre 2 » aussi → « Chambre 3 ». Sans tenir compte de la casse. */
+export function nomPieceUnique(nom: string, existants: string[]): string {
+  const cle = (s: string) => s.trim().toLowerCase();
+  const pris = new Set(existants.map(cle));
+  const voulu = nom.trim();
+  if (!pris.has(cle(voulu))) return voulu;
+  const base = voulu.replace(/\s+\d+$/, '');
+  for (let n = 2; ; n++) if (!pris.has(cle(`${base} ${n}`))) return `${base} ${n}`;
+}
+/**
+ * Où ranger une pièce ajoutée : juste avant « Équipements et sécurité », qui clôt la visite.
+ * Rend le rang de la nouvelle pièce et les pièces à décaler d'un cran.
+ */
+export function placerPiece(pieces: { id: string; ordre: number; type_piece?: string | null }[], type: string): { ordre: number; decalages: { id: string; ordre: number }[] } {
+  const fin = pieces.length ? Math.max(...pieces.map((p) => p.ordre)) + 1 : 0;
+  const equipements = pieces.filter((p) => p.type_piece === 'equipements');
+  if (type === 'equipements' || !equipements.length) return { ordre: fin, decalages: [] };
+  const ordre = Math.min(...equipements.map((p) => p.ordre));
+  return { ordre, decalages: pieces.filter((p) => p.ordre >= ordre).map((p) => ({ id: p.id, ordre: p.ordre + 1 })) };
+}
 
 export interface ModeleLogement {
   id: string;
@@ -145,5 +182,8 @@ export const ETATS: { id: Etat; court: string; label: string; classe: string }[]
   { id: 'mauvais', court: 'M', label: 'Mauvais état', classe: 'bg-mauvais' },
   { id: 'hors_service', court: 'HS', label: 'Hors service', classe: 'bg-hs' },
 ];
+/** Le sixième choix de la visite : l'élément n'existe pas dans ce logement. */
+export const ABSENT = { id: 'sans_objet' as Etat, court: 'Abs.', label: 'Absent / Sans objet', classe: 'bg-discret' };
+export const CHOIX_ETATS = [...ETATS, ABSENT];
 export const libelleEtat = (etat: Etat | null): string =>
-  etat === 'sans_objet' ? 'Sans objet' : (ETATS.find((x) => x.id === etat)?.label ?? 'Non renseigné');
+  etat === 'sans_objet' ? 'Absent / Sans objet' : (ETATS.find((x) => x.id === etat)?.label ?? 'Non renseigné');

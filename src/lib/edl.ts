@@ -298,21 +298,32 @@ async function copierDepuisEntree(edlId: string, entreeId: string) {
   if (inventaire.length) await local.inserer('edl_inventaire', inventaireDepuisEntree(edlId, inventaire), 'Inventaire');
 }
 
+/**
+ * Sortie : joint à chaque élément l'état constaté à l'entrée (lu sur l'appareil). Sans entrée de référence,
+ * ou si elle n'est pas encore arrivée sur l'appareil, les éléments sont rendus tels quels.
+ */
+export async function avecEtatEntree<T extends Pick<Element, 'origine_id'>>(elements: T[], entreeId: string | null | undefined): Promise<(T & { etat_entree?: Etat | null })[]> {
+  if (!entreeId) return elements;
+  const etats = new Map((await local.lister<Pick<Element, 'id' | 'etat'>>('edl_elements', 'edl_id', entreeId)).map((e) => [e.id, e.etat]));
+  return elements.map((e) => (e.origine_id && etats.has(e.origine_id) ? { ...e, etat_entree: etats.get(e.origine_id) } : e));
+}
+
 export interface Avancement {
   total: number;
   faits: number;
   aSignaler: number;
 }
-export function avancement(elements: Pick<Element, 'etat'>[]): Avancement {
+export function avancement(elements: (Pick<Element, 'etat'> & { etat_entree?: Etat | null })[]): Avancement {
   return {
     total: elements.length,
     faits: elements.filter((x) => x.etat !== null).length,
-    aSignaler: elements.filter((x) => x.etat === 'mauvais' || x.etat === 'hors_service').length,
+    // Sortie : seules comptent les dégradations depuis l'entrée (voir `estASignaler`).
+    aSignaler: elements.filter(estASignaler).length,
   };
 }
 
 // ── Contrôles ───────────────────────────────────────────────────────────────
-import { controler, type Alerte, type DonneesControle } from './controles';
+import { controler, estASignaler, type Alerte, type DonneesControle } from './controles';
 
 /** Lit dans la copie locale tout ce que les contrôles examinent, et rend le verdict. */
 export async function controlerEdl(edlId: string): Promise<{ alertes: Alerte[]; donnees: DonneesControle } | null> {
@@ -328,7 +339,7 @@ export async function controlerEdl(edlId: string): Promise<{ alertes: Alerte[]; 
     dateEdl: edl.date_edl, dateEntree: edl.date_edl_entree,
     parties: await lister('edl_parties'),
     pieces: await lister('edl_pieces'),
-    elements: await lister('edl_elements'),
+    elements: await avecEtatEntree(await lister<Element>('edl_elements'), edl.entree_id),
     compteurs: await lister('edl_compteurs'),
     cles: await lister('edl_cles'),
     inventaire: await lister('edl_inventaire'),

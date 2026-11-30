@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alerte, Bouton, Carte, Champ, Liste, classesBouton } from '../../components/ui';
-import { STATUTS_EDL, TYPES_EDL, avancement, chargerEdl, completerBrouillonRecu, controlerEdl, elementsDePiece, type Element, type Logement, type Partie, type Piece, type StatutEdl, type TypeEdl } from '../../lib/edl';
+import { STATUTS_EDL, TYPES_EDL, avancement, avecEtatEntree, chargerEdl, completerBrouillonRecu, controlerEdl, elementsDePiece, type Element, type Logement, type Partie, type Piece, type StatutEdl, type TypeEdl } from '../../lib/edl';
 import { ChampDate } from '../../components/ChampDate';
 import { local } from '../../lib/local';
-import { PIECES_TYPES, pieceType } from '../../lib/trame';
+import { PIECES_TYPES, nomPieceUnique, pieceType, placerPiece, type Etat } from '../../lib/trame';
 
 /** La date du jour de la visite, dans le fuseau de l'appareil. */
 const jourLocal = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -28,7 +28,7 @@ export function Edl() {
   const aller = useNavigate();
   const [edl, setEdl] = useState<Fiche | null>(null);
   const [pieces, setPieces] = useState<Piece[]>([]);
-  const [elements, setElements] = useState<Pick<Element, 'piece_id' | 'etat'>[]>([]);
+  const [elements, setElements] = useState<(Pick<Element, 'piece_id' | 'etat' | 'origine_id'> & { etat_entree?: Etat | null })[]>([]);
   const [parties, setParties] = useState<Pick<Partie, 'role' | 'nom' | 'prenom'>[]>([]);
   const [introuvable, setIntrouvable] = useState(false);
   const [ajout, setAjout] = useState(false);
@@ -42,10 +42,12 @@ export function Edl() {
     if (!fiche) return setIntrouvable(true);
     await completerBrouillonRecu(fiche.edl);
     // L'entrée de référence est gardée sur l'appareil : la sortie l'affichera même sans réseau.
-    if (fiche.edl.entree_id) void local.tirerEdl(fiche.edl.entree_id);
+    const lire = async () => setElements(await avecEtatEntree(await local.lister<Element>('edl_elements', 'edl_id', id!), fiche.edl.entree_id));
+    // Une fois l'entrée arrivée, on relit : « à signaler » ne compte que ce qui s'est dégradé depuis.
+    if (fiche.edl.entree_id) void local.tirerEdl(fiche.edl.entree_id).then(async () => { await lire(); setControle(await controlerEdl(id!)); }).catch(() => undefined);
     setEdl({ ...fiche.edl, logements: fiche.logement });
     setPieces(await local.lister<Piece>('edl_pieces', 'edl_id', id!));
-    setElements(await local.lister('edl_elements', 'edl_id', id!));
+    await lire();
     setParties(await local.lister('edl_parties', 'edl_id', id!));
     setControle(await controlerEdl(id!));
   }, [id]);
@@ -56,7 +58,8 @@ export function Edl() {
 
   const verrouille = edl.statut !== 'brouillon';
   const global = avancement(elements);
-  const locataires = parties.filter((p) => p.role === 'locataire');
+  const nomsDe = (role: string) => parties.filter((p) => p.role === role && p.nom.trim()).map((p) => [p.prenom, p.nom].filter(Boolean).join(' ')).join(', ');
+  const bailleurs = nomsDe('bailleur'), locataires = nomsDe('locataire');
   const d = controle.donnees;
   const manquesParties = controle.alertes.filter((a) => a.niveau === 'bloquant' && a.vers === 'parties').length;
   const partiesCompletes = manquesParties === 0;
@@ -67,9 +70,12 @@ export function Edl() {
   async function ajouterPiece() {
     const type = pieceType(typeAjout);
     const pieceId = crypto.randomUUID();
-    const ordre = pieces.length ? Math.max(...pieces.map((p) => p.ordre)) + 1 : 0;
-    await local.inserer('edl_pieces', { id: pieceId, edl_id: edl!.id, zone: type.zone, nom: nomAjout.trim() || type.label, type_piece: type.id, observations: null, ordre }, 'Pièce');
-    await local.inserer('edl_elements', elementsDePiece(edl!.id, pieceId, type.id), 'Éléments');
+    // Un nom déjà pris est numéroté ; la pièce se range avant « Équipements et sécurité », qui clôt la visite.
+    const nom = nomPieceUnique(nomAjout.trim() || type.label, pieces.map((p) => p.nom));
+    const { ordre, decalages } = placerPiece(pieces, type.id);
+    for (const d of decalages) await local.modifier('edl_pieces', d.id, { ordre: d.ordre }, 'Ordre des pièces');
+    await local.inserer('edl_pieces', { id: pieceId, edl_id: edl!.id, zone: type.zone, nom, type_piece: type.id, observations: null, ordre }, 'Pièce');
+    await local.inserer('edl_elements', elementsDePiece(edl!.id, pieceId, type.id).map((el) => ({ ...el, nature: null, etat: null, observations: null, detail: null, origine_id: null })), 'Éléments');
     setAjout(false);
     setNomAjout('');
     await charger();
@@ -122,9 +128,8 @@ export function Edl() {
       <Link to="parties" className="flex items-center justify-between gap-3 rounded-2xl border border-trait bg-surface p-4">
         <span className="min-w-0">
           <span className="block font-semibold">Parties</span>
-          <span className="block truncate text-sm text-discret">
-            {locataires.length ? `Locataire : ${locataires.map((p) => [p.prenom, p.nom].filter(Boolean).join(' ')).join(', ')}` : 'Locataire à renseigner'}
-          </span>
+          <span className="block truncate text-sm text-discret" data-testid="resume-bailleur">{bailleurs ? `Bailleur : ${bailleurs}` : 'Bailleur à renseigner'}</span>
+          <span className="block truncate text-sm text-discret" data-testid="resume-locataire">{locataires ? `Locataire : ${locataires}` : 'Locataire à renseigner'}</span>
         </span>
         {/* Même règle que la page Contrôles : « Complet » seulement s'il ne manque aucune mention obligatoire des parties. */}
         <span className={`whitespace-nowrap text-sm font-semibold ${partiesCompletes ? 'text-neuf' : 'text-mauvais'}`} data-testid="statut-parties">{partiesCompletes ? 'Complet' : manquesParties > 0 ? `${manquesParties} à compléter` : 'À faire'}</span>

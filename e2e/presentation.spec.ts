@@ -65,7 +65,7 @@ test('présentation : logo du compte professionnel et filigrane sur les photos, 
 
   // Un état des lieux avec une photo.
   await page.goto('/app/edl/nouveau');
-  await page.getByText('Garage / parking', { exact: true }).click();
+  await page.locator('label').filter({ hasText: /^Garage \/ parking$/ }).click();
   await page.getByLabel('Adresse', { exact: true }).fill('5 rue du Logo');
   await page.getByLabel('Code postal').fill('34500');
   await page.getByLabel('Ville').fill('Béziers');

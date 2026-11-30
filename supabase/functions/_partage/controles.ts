@@ -45,7 +45,8 @@ export interface DonneesControle {
   parties: { role: string; nom: string; prenom?: string | null; email?: string | null; telephone?: string | null; adresse?: string | null; nouvelle_adresse: string | null; represente_id: string | null;
     siret?: string | null; carte_pro_numero?: string | null; carte_pro_cci?: string | null; personne_morale?: boolean | null }[];
   pieces: { id: string; nom: string }[];
-  elements: { id: string; piece_id: string; libelle: string; categorie?: string; etat: Etat | null; observations: string | null }[];
+  /** `etat_entree` : à la sortie, l'état constaté à l'entrée pour le même élément (s'il est connu). */
+  elements: { id: string; piece_id: string; libelle: string; categorie?: string; etat: Etat | null; observations: string | null; etat_entree?: Etat | null }[];
   compteurs: { type: TypeCompteur; absent: boolean; collectif?: boolean; verifie?: boolean; index_1: number | null; index_2: number | null; double_tarif: boolean; numero: string | null }[];
   cles: { nombre: number; destination: string; origine_id?: string | null; nombre_entree?: number | null }[];
   inventaire: { code_decret: string | null }[];
@@ -97,6 +98,25 @@ export function jourParis(iso: string | Date): string {
 }
 const jourFr = (jour: string) => jour.split('-').reverse().join('/');
 const ecartJours = (a: string, b: string) => Math.round((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86_400_000);
+
+const RANG_ETAT: Record<string, number> = { neuf: 0, bon: 1, usage: 2, mauvais: 3, hors_service: 4 };
+/**
+ * Un élément est « à signaler » s'il est en mauvais état ou hors service — sauf, à la sortie, s'il l'était
+ * déjà à l'entrée et n'a pas empiré : ce n'est pas une dégradation du locataire, rien de neuf à prouver.
+ */
+export function estASignaler(e: { etat: Etat | null; etat_entree?: Etat | null }): boolean {
+  if (e.etat !== 'mauvais' && e.etat !== 'hors_service') return false;
+  const avant = e.etat_entree ? RANG_ETAT[e.etat_entree] : undefined;
+  return avant === undefined || RANG_ETAT[e.etat] > avant;
+}
+/** Absence déclarée d'un compteur : le même intitulé à l'écran et sur le document. */
+export const ABSENCE_COMPTEUR: Record<TypeCompteur, string> = {
+  electricite: 'Pas de compteur individuel',
+  eau_froide: 'Pas de compteur individuel',
+  eau_chaude: 'Pas de compteur d’eau chaude (ballon ou chaudière individuels, ou collectif sans comptage)',
+  gaz: 'Pas de gaz dans le logement',
+  chauffage: 'Chauffage individuel : rien à relever ici',
+};
 
 const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`;
 
@@ -158,10 +178,11 @@ export function controler(d: DonneesControle, maintenant: Date = new Date()): Al
     const sansEtat = els.filter((x) => x.etat === null).length;
     if (!els.length) bloquant(`${p.nom} : aucun élément décrit.`, `pieces/${p.id}`, 'Ouvrir la pièce');
     else if (sansEtat) bloquant(`${p.nom} : ${pluriel(sansEtat, 'élément sans état', 'éléments sans état')}.`, `pieces/${p.id}`, 'Ouvrir la pièce');
-    const muets = els.filter((x) => (x.etat === 'mauvais' || x.etat === 'hors_service') && !x.observations?.trim());
+    // Sortie : un élément déjà mauvais à l'entrée et resté tel n'appelle ni observation ni photo nouvelles.
+    const muets = els.filter((x) => estASignaler(x) && !x.observations?.trim());
     if (muets.length)
       conseil(`${p.nom} : ${muets.map((x) => x.libelle.toLowerCase()).join(', ')} en mauvais état sans observation. Décrivez le défaut : c’est ce qui fera preuve.`, `pieces/${p.id}`, 'Ouvrir la pièce');
-    const sansPhoto = els.filter((x) => (x.etat === 'mauvais' || x.etat === 'hors_service') && !d.photos.some((ph) => ph.element_id === x.id));
+    const sansPhoto = els.filter((x) => estASignaler(x) && !d.photos.some((ph) => ph.element_id === x.id));
     if (sansPhoto.length)
       conseil(`${p.nom} : ${sansPhoto.map((x) => x.libelle.toLowerCase()).join(', ')} en mauvais état sans photo. Une photo datée appuie la description.`, `pieces/${p.id}`, 'Ouvrir la pièce');
   }

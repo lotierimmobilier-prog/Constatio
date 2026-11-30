@@ -30,7 +30,7 @@ test('un brouillon neuf : les contrôles listent ce qui manque et y renvoient', 
   await page.getByLabel(/J’accepte/).check();
   await page.getByRole('button', { name: 'Créer mon compte' }).click();
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
-  await page.getByText('Studio', { exact: true }).click();
+  await page.locator('label').filter({ hasText: /^Studio$/ }).click();
   await page.getByLabel('Adresse', { exact: true }).fill('4 place Jean-Jaurès');
   await page.getByLabel('Code postal').fill('34500');
   await page.getByLabel('Ville').fill('Béziers');
@@ -182,7 +182,7 @@ test('tout complété : plus aucun point bloquant, les conseils restent', async 
     await boutons.first().waitFor();
     const n = await boutons.count();
     for (let i = 0; i < n; i++) await boutons.nth(i).click();
-    if (piece === 0) await page.getByTestId('element-interphone').getByRole('button', { name: 'Hors service' }).click();
+    if (piece === 0) await page.getByTestId('element-porte_paliere').getByRole('button', { name: 'Hors service' }).click();
     await expect(page.locator('button[aria-pressed="true"]')).toHaveCount(n);
     if (piece === 5) {
       // Sécurité : photo obligatoire du détecteur de fumée et d'une VMC.
@@ -210,7 +210,7 @@ test('tout complété : plus aucun point bloquant, les conseils restent', async 
   await expect(page.getByTestId('photo-demandee')).toHaveCount(1);
   await page.getByTestId('photo-demandee').setInputFiles({ name: 'trousseau.jpg', mimeType: 'image/jpeg', buffer: vue });
   await expect(page.getByTestId('verdict')).toHaveText('Toutes les mentions obligatoires sont renseignées.');
-  await expect(page.getByText(/Entrée : interphone \/ sonnette en mauvais état sans observation/)).toBeVisible();
+  await expect(page.getByText(/Entrée : porte palière et serrure en mauvais état sans observation/)).toBeVisible();
   await photo(page, '15-controles-complets');
   await retour(page);
   await expect(page.getByLabel('Remarques générales')).toHaveValue('Logement repeint avant l’entrée.');

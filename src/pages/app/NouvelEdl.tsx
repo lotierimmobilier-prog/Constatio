@@ -26,6 +26,8 @@ export function NouvelEdl() {
   const [logementId, setLogementId] = useState('');
   const [entreeId, setEntreeId] = useState('');
   const [modeleId, setModeleId] = useState('t2');
+  // Le type de bien figure sur le document : il se choisit, le modèle de pièces ne fait que le proposer.
+  const [typeBien, setTypeBien] = useState<string | null>(null);
   const [libelle, setLibelle] = useState('');
   const [adresse, setAdresse] = useState('');
   const [complement, setComplement] = useState('');
@@ -91,7 +93,7 @@ export function NouvelEdl() {
                 nouveauLogement: {
                   modeleId,
                   libelle: libelle.trim() || `${modele.label} ${adresse.trim()}`,
-                  type_bien: modele.typeBien,
+                  type_bien: (typeBien ?? modele.typeBien) as typeof modele.typeBien,
                   adresse: adresse.trim(),
                   complement: complement.trim() || null,
                   code_postal: codePostal.trim(),
@@ -180,7 +182,7 @@ export function NouvelEdl() {
             <div className="grid grid-cols-4 gap-2">
               {MODELES_LOGEMENT.map((m) => (
                 <label key={m.id} className={`flex min-h-[48px] cursor-pointer items-center justify-center rounded-xl border-2 px-1 text-center text-sm font-semibold ${modeleId === m.id ? 'border-marque bg-marque text-sur-marque' : 'border-trait'} ${m.label.length > 7 ? 'col-span-2' : ''}`}>
-                  <input type="radio" name="modele" className="sr-only" checked={modeleId === m.id} onChange={() => setModeleId(m.id)} />
+                  <input type="radio" name="modele" className="sr-only" checked={modeleId === m.id} onChange={() => { setModeleId(m.id); setTypeBien(null); }} />
                   {m.label}
                 </label>
               ))}
@@ -189,6 +191,14 @@ export function NouvelEdl() {
           </fieldset>
           {depart === 'nouveau' && (
             <>
+              <Liste id="type-bien" libelle="Type de bien" value={typeBien ?? modele.typeBien} onChange={(e) => setTypeBien(e.target.value)}>
+                <option value="appartement">Appartement</option>
+                <option value="maison">Maison</option>
+                <option value="studio">Studio</option>
+                <option value="local">Local</option>
+                <option value="garage">Garage ou parking</option>
+              </Liste>
+              <p className="-mt-2 text-sm text-discret">Il figure tel quel sur le document : vérifiez-le (un T3 peut être une maison).</p>
               <Champ id="adresse" libelle="Adresse" autoComplete="street-address" value={adresse} onChange={(e) => setAdresse(e.target.value)} />
               <Champ id="complement" libelle="Bâtiment, étage, porte" value={complement} onChange={(e) => setComplement(e.target.value)} />
               <div className="grid grid-cols-[7rem_1fr] gap-3">

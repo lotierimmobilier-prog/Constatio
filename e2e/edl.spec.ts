@@ -70,8 +70,10 @@ test('visite d’une pièce : états, détail, élément ajouté, enregistrement
   await page.getByLabel('Observations sur la pièce').click(); // quitter le champ enregistre
   await expect(element(page, 'sol')).toContainText('Sol · Parquet stratifié');
 
-  await element(page, 'tringles').getByRole('button', { name: 'Détail' }).click();
-  await element(page, 'tringles').getByRole('button', { name: 'Sans objet' }).click();
+  // Sixième choix, à côté de N / B / U / M / HS : l'élément n'existe pas dans ce logement.
+  await element(page, 'tringles').getByRole('button', { name: 'Absent / Sans objet' }).click();
+  // « Le reste est en bon état » ne note jamais d'office ce qui peut manquer (chauffage, placard…).
+  await expect(page.getByTestId('a-noter')).toContainText('chauffage');
   await page.getByLabel('Ajouter un élément').fill('Cheminée');
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await expect(page.getByText('Cheminée')).toBeVisible();
@@ -82,7 +84,7 @@ test('visite d’une pièce : états, détail, élément ajouté, enregistrement
   await expect(element(page, 'sol').getByRole('button', { name: 'Bon état' })).toHaveAttribute('aria-pressed', 'true');
   await expect(element(page, 'volets').getByRole('button', { name: 'Hors service' })).toHaveAttribute('aria-pressed', 'true');
   await expect(element(page, 'sol')).toContainText('Note ✓');
-  await expect(element(page, 'tringles')).toContainText('Sans objet');
+  await expect(element(page, 'tringles').getByRole('button', { name: 'Absent / Sans objet', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   // Un second appui efface l'état.
   await element(page, 'murs').getByRole('button', { name: 'État d’usage' }).click();
@@ -105,7 +107,7 @@ test('pièces : ajout d’un jardin, renommage, suppression', async ({ page }) =
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await expect(page.getByRole('listitem')).toHaveCount(8);
   await page.getByRole('link', { name: /Jardin et extérieurs/ }).click();
-  await expect(page.getByText('Palmiers, bambous et plantes invasives')).toBeVisible();
+  await expect(page.getByTestId('element-invasives')).toBeVisible();
   await element(page, 'pelouse').getByRole('button', { name: 'Détail' }).click();
   await expect(page.getByLabel('Tondue le…')).toBeVisible();
 
@@ -116,6 +118,26 @@ test('pièces : ajout d’un jardin, renommage, suppression', async ({ page }) =
   await page.getByRole('button', { name: 'Renommer ou supprimer cette pièce' }).click();
   await page.getByRole('button', { name: 'Supprimer la pièce' }).click();
   await expect(page).toHaveURL(/\/app\/edl\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole('listitem')).toHaveCount(7);
+
+  // Une pièce dont le nom existe déjà est numérotée, et se range avant « Équipements et sécurité ».
+  await page.getByRole('button', { name: 'Ajouter une pièce ou un extérieur' }).click();
+  await page.getByLabel('Type de pièce').selectOption('chambre');
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
+  await expect(page.getByRole('listitem')).toHaveCount(8);
+  await expect(page.getByRole('listitem').nth(6)).toContainText('Chambre 2');
+  await expect(page.getByRole('listitem').nth(7)).toContainText('Équipements et sécurité');
+  // Supprimer une pièce déjà constatée demande confirmation ; « Garder » ne supprime rien.
+  await page.getByRole('link', { name: /Chambre 2/ }).click();
+  await element(page, 'sol').getByRole('button', { name: 'Bon état' }).click();
+  await page.getByRole('button', { name: 'Renommer ou supprimer cette pièce' }).click();
+  await page.getByRole('button', { name: 'Supprimer la pièce' }).click();
+  const confirmation = page.getByTestId('confirmer-suppression-piece');
+  await expect(confirmation).toContainText('Supprimer « Chambre 2 »');
+  await confirmation.getByRole('button', { name: 'Garder' }).click();
+  await expect(page.getByRole('heading', { name: 'Chambre 2' })).toBeVisible();
+  await page.getByRole('button', { name: 'Supprimer la pièce' }).click();
+  await confirmation.getByRole('button', { name: 'Supprimer', exact: true }).click();
   await expect(page.getByRole('listitem')).toHaveCount(7);
 });
 
