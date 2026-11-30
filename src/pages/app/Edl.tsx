@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alerte, Bouton, Carte, Champ, Liste, classesBouton } from '../../components/ui';
 import { STATUTS_EDL, TYPES_EDL, avancement, chargerEdl, completerBrouillonRecu, controlerEdl, elementsDePiece, type Element, type Logement, type Partie, type Piece, type StatutEdl, type TypeEdl } from '../../lib/edl';
+import { ChampDate } from '../../components/ChampDate';
 import { local } from '../../lib/local';
 import { PIECES_TYPES, pieceType } from '../../lib/trame';
 
@@ -106,11 +107,11 @@ export function Edl() {
 
       {/* La date portée par le document est celle de la visite, pas celle où le brouillon a été préparé. */}
       <div className={`grid gap-3 ${edl.type === 'sortant' && !edl.entree_id ? 'sm:grid-cols-2' : ''}`}>
-        <Champ id="date-edl" libelle="Date de l’état des lieux" type="date" disabled={verrouille} value={jourLocal(edl.date_edl)}
-          onChange={async (e) => { if (e.target.value) { await local.modifier('edl', edl.id, { date_edl: new Date(`${e.target.value}T12:00:00`).toISOString() }, 'Date de l’état des lieux'); await charger(); } }} />
+        <ChampDate id="date-edl" libelle="Date de l’état des lieux" disabled={verrouille} valeur={jourLocal(edl.date_edl)}
+          onEnregistrer={async (jour) => { await local.modifier('edl', edl.id, { date_edl: new Date(`${jour}T12:00:00`).toISOString() }, 'Date de l’état des lieux'); await charger(); }} />
         {edl.type === 'sortant' && !edl.entree_id && (
-          <Champ id="date-entree" libelle="Date de l’état des lieux d’entrée" type="date" disabled={verrouille} value={edl.date_edl_entree ?? ''} aide="Mention attendue sur un état des lieux de sortie."
-            onChange={async (e) => { await local.modifier('edl', edl.id, { date_edl_entree: e.target.value || null }, 'Date de l’état des lieux d’entrée'); await charger(); }} />
+          <ChampDate id="date-entree" libelle="Date de l’état des lieux d’entrée" disabled={verrouille} valeur={edl.date_edl_entree ?? ''} facultative aide="Mention attendue sur un état des lieux de sortie."
+            onEnregistrer={async (jour) => { await local.modifier('edl', edl.id, { date_edl_entree: jour || null }, 'Date de l’état des lieux d’entrée'); await charger(); }} />
         )}
       </div>
 

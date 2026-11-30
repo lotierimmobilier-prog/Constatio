@@ -43,7 +43,7 @@ export interface DonneesControle {
   dateEdl?: string | null;
   dateEntree?: string | null;
   parties: { role: string; nom: string; prenom?: string | null; email?: string | null; telephone?: string | null; adresse?: string | null; nouvelle_adresse: string | null; represente_id: string | null;
-    siret?: string | null; carte_pro_numero?: string | null; carte_pro_cci?: string | null }[];
+    siret?: string | null; carte_pro_numero?: string | null; carte_pro_cci?: string | null; personne_morale?: boolean | null }[];
   pieces: { id: string; nom: string }[];
   elements: { id: string; piece_id: string; libelle: string; categorie?: string; etat: Etat | null; observations: string | null }[];
   compteurs: { type: TypeCompteur; absent: boolean; collectif?: boolean; verifie?: boolean; index_1: number | null; index_2: number | null; double_tarif: boolean; numero: string | null }[];
@@ -85,6 +85,11 @@ export function ecrireCartePro(v: string): string {
   const s = v.replace(/[\s.-]/g, '').toUpperCase();
   return /^CPI\d{17}$/.test(s) ? `CPI ${s.slice(3, 7)} ${s.slice(7, 11)} ${s.slice(11, 14)} ${s.slice(14, 17)} ${s.slice(17, 20)}` : v.trim();
 }
+/** Téléphone : français (0X XX XX XX XX, avec ou sans séparateurs) ou international (+ suivi de 8 à 15 chiffres). */
+export function telephoneValide(v: string): boolean {
+  const s = v.replace(/[\s.\-()]/g, '');
+  return /^0[1-9]\d{8}$/.test(s) || /^\+[1-9]\d{7,14}$/.test(s) || /^00[1-9]\d{7,14}$/.test(s);
+}
 /** Le jour, à l'heure de Paris, d'un instant ISO : « 2026-12-02 ». */
 export function jourParis(iso: string | Date): string {
   const d = typeof iso === 'string' ? new Date(iso) : iso;
@@ -119,6 +124,17 @@ export function controler(d: DonneesControle, maintenant: Date = new Date()): Al
   // Décret n° 2016-382, art. 2 : domicile ou siège social du bailleur ; nom et domicile ou siège des mandataires.
   if (nommes('bailleur').some((p) => !p.adresse?.trim())) bloquant('L’adresse du bailleur (domicile ou siège) est obligatoire.', 'parties', 'Compléter les parties');
   if (d.parties.some((p) => p.role.startsWith('mandataire') && p.nom.trim() && !p.adresse?.trim())) bloquant('L’adresse du mandataire est obligatoire.', 'parties', 'Compléter les parties');
+  // Personne physique : nom et prénom. La règle ne vaut que pour les parties où la question a été posée
+  // (« personne_morale » renseigné) : les parties plus anciennes, ou reçues d'un bail, ne sont pas bloquées après coup.
+  for (const p of d.parties.filter((x) => (x.role === 'bailleur' || x.role === 'locataire') && x.nom.trim() && x.personne_morale === false && !x.prenom?.trim()))
+    bloquant(`${p.nom.trim()} : le prénom manque (ou cochez « Société » s’il ne s’agit pas d’une personne).`, 'parties', 'Compléter les parties');
+  for (const p of d.parties.filter((x) => x.telephone?.trim() && !telephoneValide(x.telephone)))
+    conseil(`${p.nom.trim() || 'Une partie'} : le numéro de téléphone n’a pas une forme reconnue.`, 'parties', 'Compléter les parties');
+  {
+    const courriels = (role: string) => d.parties.filter((x) => x.role === role).map((x) => x.email?.trim().toLowerCase()).filter(Boolean);
+    if (courriels('bailleur').some((e) => courriels('locataire').includes(e)))
+      conseil('Le bailleur et le locataire ont la même adresse e-mail : chacun doit recevoir son exemplaire à sa propre adresse.', 'parties', 'Compléter les parties');
+  }
   // Mandataire professionnel : SIRET et carte professionnelle (numéro, CCI de délivrance) figurent sur le document.
   // Une valeur saisie doit avoir la bonne forme ; l'absence est signalée sans bloquer (un proche peut représenter le bailleur).
   for (const p of d.parties.filter((x) => x.role.startsWith('mandataire') && x.nom.trim())) {

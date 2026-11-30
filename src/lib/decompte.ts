@@ -22,6 +22,13 @@ export function vetustePct(l: Pick<LigneGrille, 'duree_vie_ans' | 'franchise_ans
 /** Ce qui reste à la charge du locataire, vétusté déduite. */
 export const montantRetenu = (devisCents: number, pct: number) => Math.max(0, Math.round(devisCents * (1 - Math.min(Math.max(pct, 0), 100) / 100)));
 
+/** Recalcule la vétusté et le montant retenu d'une retenue après une modification : une seule source pour ces deux valeurs. */
+export function recalculer(r: Retenue, grille: LigneGrille[]): Retenue {
+  const ligne = grille.find((g) => g.id === r.ligne_grille_id);
+  const pct = ligne && r.age_ans !== null ? vetustePct(ligne, r.age_ans) : 0;
+  return { ...r, vetuste_pct: pct, montant_retenu_cents: montantRetenu(r.montant_devis_cents, pct) };
+}
+
 export interface Degradation { element: Element; avant: Etat; apres: Etat; observationsEntree: string | null }
 /** Les éléments dont l'état s'est dégradé entre l'entrée et la sortie. */
 export function degradations(sortie: Element[], entree: Element[]): Degradation[] {

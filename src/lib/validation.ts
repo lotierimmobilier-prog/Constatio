@@ -9,7 +9,7 @@ export function motDePasseValide(v: string): boolean {
 }
 
 // Les formats contrôlés aussi par le serveur vivent avec les contrôles (un seul endroit).
-export { siretValide, carteProValide, ecrireCartePro } from '../../supabase/functions/_partage/controles';
+export { siretValide, carteProValide, ecrireCartePro, telephoneValide } from '../../supabase/functions/_partage/controles';
 
 export function codePostalValide(v: string): boolean {
   return /^\d{5}$/.test(v.trim());

@@ -117,7 +117,7 @@ export interface DemandeCreation {
 /** Les parties de départ d'un nouvel état des lieux, selon le type de compte (décret n° 2016-382, art. 2). */
 export function partiesDeDepart(edlId: string, compte: DemandeCreation['compte'], ids: { bailleur: string; mandataire: string }) {
   if (compte.type !== 'pro')
-    return [{ id: ids.bailleur, edl_id: edlId, role: 'bailleur' as const, prenom: '', nom: compte.nom, adresse: compte.adresse, personne_morale: compte.type === 'sci', doit_signer: true, ordre: 0 }];
+    return [{ id: ids.bailleur, edl_id: edlId, role: 'bailleur' as const, prenom: '', nom: compte.nom, adresse: compte.adresse, personne_morale: compte.type === 'sci' ? true : null, doit_signer: true, ordre: 0 }];
   return [
     // Le propriétaire : à saisir. Représenté, il ne signe pas : son mandataire signe pour lui.
     { id: ids.bailleur, edl_id: edlId, role: 'bailleur' as const, prenom: '', nom: '', adresse: null, personne_morale: false, doit_signer: false, ordre: 0 },

@@ -125,14 +125,30 @@ test('parties : bailleur repris du compte, locataire ajouté', async ({ page }) 
   await page.getByRole('link', { name: /Parties/ }).click();
   await expect(page.getByRole('heading', { name: 'Bailleur · ZZREC Vidal' })).toBeVisible();
   await page.getByRole('button', { name: 'Ajouter un locataire' }).click();
-  const fiche = page.locator('section', { has: page.getByRole('heading', { name: 'Locataire', exact: true }) });
-  await fiche.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(fiche.getByRole('alert')).toContainText('Indiquez le nom');
-  await fiche.getByLabel('Prénom').fill('Hugo');
-  await fiche.getByLabel('Nom ou société').fill('ZZREC Marty');
-  await fiche.getByLabel('E-mail').fill('zzrec-hugo@constatio.test');
-  await fiche.getByRole('button', { name: 'Enregistrer' }).click();
+  // Chaque champ s'enregistre en le quittant : il n'y a plus de bouton « Enregistrer ».
+  const fiche = page.locator('section', { has: page.getByRole('heading', { name: /^Locataire/ }) });
+  await expect(fiche.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+  await fiche.getByLabel('Nom', { exact: true }).focus();
+  await fiche.getByLabel('Nom', { exact: true }).blur();
+  await expect(fiche.getByText('Indiquez le nom, ou la dénomination de la société.')).toBeVisible();
+  await fiche.getByLabel('Prénom', { exact: true }).fill('Hugo');
+  await fiche.getByLabel('Nom', { exact: true }).fill('ZZREC Marty');
+  await fiche.getByLabel('Nom', { exact: true }).blur();
   await expect(page.getByRole('heading', { name: 'Locataire · Hugo ZZREC Marty' })).toBeVisible();
+  await expect(fiche.getByTestId('partie-enregistree')).toBeVisible();
+  // Un champ refusé dit pourquoi, sous lui, et ne s'enregistre pas ; les autres ne l'attendent pas.
+  await fiche.getByLabel('Téléphone').fill('12345');
+  await fiche.getByLabel('Téléphone').blur();
+  await expect(fiche.getByText(/Numéro non reconnu/)).toBeVisible();
+  await fiche.getByLabel('Téléphone').fill('06 12 34 56 78');
+  // « Enregistré » disparaît dès qu'un champ est modifié.
+  await expect(fiche.getByTestId('partie-enregistree')).toHaveCount(0);
+  // On quitte la page sans rien valider : la dernière saisie (l'e-mail) est gardée.
+  await fiche.getByLabel('E-mail').fill('zzrec-hugo@constatio.test');
+  await page.getByRole('link', { name: '← Retour à l’état des lieux' }).click();
+  await page.getByRole('link', { name: /Parties/ }).click();
+  await expect(fiche.getByLabel('E-mail')).toHaveValue('zzrec-hugo@constatio.test');
+  await expect(fiche.getByLabel('Téléphone')).toHaveValue('06 12 34 56 78');
   await photo(page, '9-parties');
   await page.getByRole('link', { name: '← Retour à l’état des lieux' }).click();
   await expect(page.getByText('Locataire : Hugo ZZREC Marty')).toBeVisible();

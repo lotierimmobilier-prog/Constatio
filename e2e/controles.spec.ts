@@ -61,7 +61,14 @@ test('compteurs : relevé, double tarif, absence déclarée, saisie refusée', a
   await elec.getByLabel('Heures pleines (kWh)').fill('18 432');
   await elec.getByLabel('Heures creuses (kWh)').fill('abc');
   await elec.getByLabel('Numéro du compteur').click();
-  await expect(elec.getByRole('alert')).toContainText('L’index doit être un nombre');
+  // Le champ fautif dit pourquoi, sous lui ; le reste du compteur (heures pleines) est enregistré quand même.
+  await expect(elec.getByText('L’index doit être un nombre, par exemple 18432 ou 214,5.')).toBeVisible();
+  await expect(page.getByTestId('partiel-electricite')).toBeVisible();
+  await page.reload();
+  await expect(elec.getByLabel('Heures pleines (kWh)')).toHaveValue(/18.?432/);
+  await elec.getByLabel('Numéro du compteur').fill('0945130211876');
+  await elec.getByLabel('Emplacement').click();
+  await expect(page.getByTestId('numero-electricite')).toBeVisible();
   await elec.getByLabel('Heures creuses (kWh)').fill('9877');
   await elec.getByLabel('Numéro du compteur').fill('09451302118760');
   await elec.getByLabel('Emplacement').click();
@@ -155,13 +162,14 @@ test('tout complété : plus aucun point bloquant, les conseils restent', async 
   // Bailleur : son adresse est une mention obligatoire.
   const bailleur = page.locator('section', { has: page.getByRole('heading', { name: /^Bailleur/ }) });
   await bailleur.getByLabel('Adresse (domicile ou siège)').fill('12 rue des Balances, 34500 Béziers');
-  await bailleur.getByRole('button', { name: 'Enregistrer' }).click();
+  await bailleur.getByLabel('Adresse (domicile ou siège)').blur();
   await expect(page.getByTestId('envoi')).toHaveCount(0, { timeout: 15_000 });
   await page.getByRole('button', { name: 'Ajouter un locataire' }).click();
-  const fiche = page.locator('section', { has: page.getByRole('heading', { name: 'Locataire', exact: true }) });
-  await fiche.getByLabel('Nom ou société').fill('ZZREC Marty');
-  await fiche.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(page.getByRole('heading', { name: 'Locataire · ZZREC Marty' })).toBeVisible();
+  const fiche = page.locator('section', { has: page.getByRole('heading', { name: /^Locataire/ }) });
+  await fiche.getByLabel('Prénom', { exact: true }).fill('Hugo');
+  await fiche.getByLabel('Nom', { exact: true }).fill('ZZREC Marty');
+  await fiche.getByLabel('Nom', { exact: true }).blur();
+  await expect(page.getByRole('heading', { name: 'Locataire · Hugo ZZREC Marty' })).toBeVisible();
   await retour(page);
   await expect(page.getByTestId('lien-controles')).toHaveText('Contrôles : 7 points à corriger');
 

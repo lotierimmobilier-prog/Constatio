@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { ChampDate } from '../../components/ChampDate';
 import { EnteteEdl } from '../../components/EnteteEdl';
 import { Alerte, Bouton, Carte, Champ, Liste } from '../../components/ui';
-import { bilan, centimes, decomptePdf, degradations, euros, montantRetenu, vetustePct, type LigneGrille, type Retenue } from '../../lib/decompte';
+import { bilan, centimes, decomptePdf, degradations, euros, recalculer, type LigneGrille, type Retenue } from '../../lib/decompte';
 import { chargerEdl, type EdlLigne, type Element, type Logement, type Partie, type Piece } from '../../lib/edl';
 import { local } from '../../lib/local';
 import { supabase } from '../../lib/supabase';
@@ -27,6 +28,15 @@ export function EdlDecompte() {
   const [decompte, setDecompte] = useState<Decompte | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [pret, setPret] = useState(false);
+  // Le dernier état connu, lu au moment d'enregistrer. Deux champs modifiés coup sur coup (un montant, puis la vétusté)
+  // partent chacun de ce que l'autre vient d'écrire : aucune sauvegarde n'écrase la précédente avec une valeur périmée.
+  const derniereRetenues = useRef<Retenue[]>([]);
+  const dernierDecompte = useRef<Decompte | null>(null);
+  const poserRetenues = (liste: Retenue[]) => { derniereRetenues.current = liste; setRetenues(liste); };
+  const poserDecompte = (d: Decompte) => { dernierDecompte.current = d; setDecompte(d); };
+  // Les écritures partent l'une après l'autre, dans l'ordre des saisies.
+  const file = useRef<Promise<unknown>>(Promise.resolve());
+  const enOrdre = <T,>(travail: () => Promise<T>): Promise<T> => { const suite = file.current.then(travail, travail); file.current = suite.catch(() => undefined); return suite; };
 
   const charger = useCallback(async () => {
     const fiche = await chargerEdl(id!);
@@ -44,8 +54,8 @@ export function EdlDecompte() {
     ]);
     if (g.error || r.error || d.error) return setErreur('Le décompte se prépare avec une connexion. Vérifiez le réseau puis rechargez la page.');
     setGrille((g.data ?? []) as LigneGrille[]);
-    setRetenues(((r.data ?? []) as Retenue[]).map((x) => ({ ...x, age_ans: x.age_ans === null ? null : Number(x.age_ans), vetuste_pct: Number(x.vetuste_pct) })));
-    setDecompte((d.data as Decompte | null) ?? { depot_cents: fiche.edl.depot_garantie_cents ?? 0, autres_sommes_cents: 0, autres_sommes_motif: null, date_remise_cles: fiche.edl.date_edl.slice(0, 10) });
+    poserRetenues(((r.data ?? []) as Retenue[]).map((x) => ({ ...x, age_ans: x.age_ans === null ? null : Number(x.age_ans), vetuste_pct: Number(x.vetuste_pct) })));
+    poserDecompte((d.data as Decompte | null) ?? { depot_cents: fiche.edl.depot_garantie_cents ?? 0, autres_sommes_cents: 0, autres_sommes_motif: null, date_remise_cles: fiche.edl.date_edl.slice(0, 10) });
     setPret(true);
   }, [id]);
   useEffect(() => { void charger(); }, [charger]);
@@ -53,38 +63,43 @@ export function EdlDecompte() {
   const ecarts = useMemo(() => degradations(sortie, entree), [sortie, entree]);
   const b = decompte ? bilan(decompte.depot_cents, retenues, decompte.autres_sommes_cents, decompte.date_remise_cles, ecarts.length) : null;
 
-  /** Le décompte est gardé à chaque modification : son total suit les retenues. */
-  async function garder(d: Decompte, liste: Retenue[]) {
-    setDecompte(d);
-    const s = bilan(d.depot_cents, liste, d.autres_sommes_cents, d.date_remise_cles, ecarts.length);
-    const { error } = await supabase.from('decomptes').upsert({ edl_id: id!, ...d, total_retenues_cents: s.retenues, conforme: s.conforme });
-    setErreur(error ? 'Le décompte n’a pas pu être enregistré. Vérifiez votre connexion.' : null);
+  /** Enregistre le décompte avec le total des retenues du moment. `champs` : ce que l'utilisateur vient de changer, fusionné au dernier état. */
+  async function garder(champs: Partial<Decompte> = {}) {
+    if (!dernierDecompte.current) return;
+    poserDecompte({ ...dernierDecompte.current, ...champs });
+    await enOrdre(async () => {
+      const d = dernierDecompte.current!, liste = derniereRetenues.current;
+      const s = bilan(d.depot_cents, liste, d.autres_sommes_cents, d.date_remise_cles, ecarts.length);
+      const { error } = await supabase.from('decomptes').upsert({ edl_id: id!, ...d, total_retenues_cents: s.retenues, conforme: s.conforme });
+      setErreur(error ? 'Le décompte n’a pas pu être enregistré. Vérifiez votre connexion.' : null);
+    });
   }
   async function ajouter(libelle: string, elementId: string | null) {
     const ligne: Retenue = { id: crypto.randomUUID(), edl_id: id!, element_id: elementId, libelle, montant_devis_cents: 0, ligne_grille_id: null, age_ans: null, vetuste_pct: 0, montant_retenu_cents: 0 };
-    const { error } = await supabase.from('retenues').insert(ligne);
-    if (error) return setErreur('La retenue n’a pas pu être ajoutée. Vérifiez votre connexion.');
-    const suite = [...retenues, ligne];
-    setRetenues(suite);
-    if (decompte) await garder(decompte, suite);
+    poserRetenues([...derniereRetenues.current, ligne]);
+    const { error } = await enOrdre(async () => supabase.from('retenues').insert(ligne));
+    if (error) { poserRetenues(derniereRetenues.current.filter((x) => x.id !== ligne.id)); return setErreur('La retenue n’a pas pu être ajoutée. Vérifiez votre connexion.'); }
+    await garder();
   }
-  async function modifier(r: Retenue, champs: Partial<Retenue>) {
-    const brut = { ...r, ...champs };
-    const ligneGrille = grille.find((g) => g.id === brut.ligne_grille_id);
-    const pct = ligneGrille && brut.age_ans !== null ? vetustePct(ligneGrille, brut.age_ans) : 0;
-    const maj: Retenue = { ...brut, vetuste_pct: pct, montant_retenu_cents: montantRetenu(brut.montant_devis_cents, pct) };
-    const suite = retenues.map((x) => (x.id === r.id ? maj : x));
-    setRetenues(suite);
-    const { error } = await supabase.from('retenues').update({ libelle: maj.libelle, montant_devis_cents: maj.montant_devis_cents, ligne_grille_id: maj.ligne_grille_id, age_ans: maj.age_ans, vetuste_pct: maj.vetuste_pct, montant_retenu_cents: maj.montant_retenu_cents }).eq('id', r.id);
+  /** Fusionne `champs` dans la retenue telle qu'elle est MAINTENANT (et non telle qu'elle était à l'affichage), puis enregistre. */
+  async function modifier(retenueId: string, champs: Partial<Retenue>) {
+    const actuelle = derniereRetenues.current.find((x) => x.id === retenueId);
+    if (!actuelle) return;
+    const maj = recalculer({ ...actuelle, ...champs }, grille);
+    poserRetenues(derniereRetenues.current.map((x) => (x.id === retenueId ? maj : x)));
+    const { error } = await enOrdre(async () => {
+      // On écrit l'état le plus récent de la ligne : si une autre saisie est arrivée entre-temps, elle est comprise.
+      const l = derniereRetenues.current.find((x) => x.id === retenueId) ?? maj;
+      return supabase.from('retenues').update({ libelle: l.libelle, montant_devis_cents: l.montant_devis_cents, ligne_grille_id: l.ligne_grille_id, age_ans: l.age_ans, vetuste_pct: l.vetuste_pct, montant_retenu_cents: l.montant_retenu_cents }).eq('id', retenueId);
+    });
     if (error) return setErreur('La retenue n’a pas pu être enregistrée. Vérifiez votre connexion.');
-    if (decompte) await garder(decompte, suite);
+    await garder();
   }
   async function retirer(r: Retenue) {
-    const { error } = await supabase.from('retenues').delete().eq('id', r.id);
+    const { error } = await enOrdre(async () => supabase.from('retenues').delete().eq('id', r.id));
     if (error) return setErreur('La retenue n’a pas pu être retirée. Vérifiez votre connexion.');
-    const suite = retenues.filter((x) => x.id !== r.id);
-    setRetenues(suite);
-    if (decompte) await garder(decompte, suite);
+    poserRetenues(derniereRetenues.current.filter((x) => x.id !== r.id));
+    await garder();
   }
   async function telecharger() {
     if (!edl || !logement || !decompte || !b) return;
@@ -115,9 +130,9 @@ export function EdlDecompte() {
       <Carte>
         <h2 className="text-lg font-bold">Dépôt et remise des clés</h2>
         <Champ id="depot" libelle="Dépôt de garantie versé (€)" inputMode="decimal" defaultValue={enEuros(decompte.depot_cents)} placeholder="800,00"
-          onBlur={(e) => { const c = centimes(e.target.value || '0'); if (c !== null && c !== decompte.depot_cents) void garder({ ...decompte, depot_cents: c }, retenues); }} />
-        <Champ id="remise" libelle="Date de remise des clés" type="date" value={decompte.date_remise_cles} aide="Le délai de restitution court à partir de cette date."
-          onChange={(e) => { if (e.target.value) void garder({ ...decompte, date_remise_cles: e.target.value }, retenues); }} />
+          onBlur={(e) => { const c = centimes(e.target.value || '0'); if (c !== null && c !== decompte.depot_cents) void garder({ depot_cents: c }); }} />
+        <ChampDate id="remise" libelle="Date de remise des clés" valeur={decompte.date_remise_cles} aide="Le délai de restitution court à partir de cette date."
+          onEnregistrer={(jour) => garder({ date_remise_cles: jour })} />
       </Carte>
 
       <Carte>
@@ -145,17 +160,17 @@ export function EdlDecompte() {
             const ligneGrille = grille.find((g) => g.id === r.ligne_grille_id);
             return (
               <li key={r.id} className="flex flex-col gap-3 rounded-xl border border-trait p-3" data-testid="retenue">
-                <Champ id={`lib-${r.id}`} libelle="Réparation" defaultValue={r.libelle} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== r.libelle) void modifier(r, { libelle: v }); }} />
+                <Champ id={`lib-${r.id}`} libelle="Réparation" defaultValue={r.libelle} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== r.libelle) void modifier(r.id, { libelle: v }); }} />
                 <Champ id={`devis-${r.id}`} libelle="Montant du devis ou de la facture (€)" inputMode="decimal" defaultValue={enEuros(r.montant_devis_cents)} placeholder="450,00" aide="Une retenue se justifie par un devis ou une facture, à joindre au décompte."
-                  onBlur={(e) => { const c = centimes(e.target.value || '0'); if (c !== null && c !== r.montant_devis_cents) void modifier(r, { montant_devis_cents: c }); }} />
-                <Liste id={`grille-${r.id}`} libelle="Vétusté à déduire" value={r.ligne_grille_id ?? ''} onChange={(e) => void modifier(r, { ligne_grille_id: e.target.value || null, age_ans: e.target.value ? r.age_ans : null })}>
+                  onBlur={(e) => { const c = centimes(e.target.value || '0'); if (c !== null && c !== r.montant_devis_cents) void modifier(r.id, { montant_devis_cents: c }); }} />
+                <Liste id={`grille-${r.id}`} libelle="Vétusté à déduire" value={r.ligne_grille_id ?? ''} onChange={(e) => void modifier(r.id, e.target.value ? { ligne_grille_id: e.target.value } : { ligne_grille_id: null, age_ans: null })}>
                   <option value="">Aucune (dégradation, ou élément récent)</option>
                   {grille.map((g) => <option key={g.id} value={g.id}>{g.libelle} · durée de vie {g.duree_vie_ans} ans</option>)}
                 </Liste>
                 {ligneGrille && (
                   <Champ id={`age-${r.id}`} libelle="Âge de l’élément à la sortie (années)" inputMode="decimal" defaultValue={r.age_ans === null ? '' : String(r.age_ans).replace('.', ',')} placeholder="4"
                     aide={`Franchise de ${ligneGrille.franchise_ans} an${ligneGrille.franchise_ans > 1 ? 's' : ''}, ${ligneGrille.part_residuelle_pct} % restent toujours à la charge du locataire.`}
-                    onBlur={(e) => { const v = e.target.value.trim().replace(',', '.'); const n = v === '' ? null : Number(v); if (n === null || (Number.isFinite(n) && n >= 0 && n < 200)) void modifier(r, { age_ans: n === null ? null : Math.round(n * 10) / 10 }); }} />
+                    onBlur={(e) => { const v = e.target.value.trim().replace(',', '.'); const n = v === '' ? null : Number(v); if (n === null || (Number.isFinite(n) && n >= 0 && n < 200)) void modifier(r.id, { age_ans: n === null ? null : Math.round(n * 10) / 10 }); }} />
                 )}
                 <p className="flex items-baseline justify-between gap-3 border-t border-trait pt-2 text-sm">
                   <span className="text-discret">{r.vetuste_pct > 0 ? `Vétusté déduite : ${String(r.vetuste_pct).replace('.', ',')} %` : 'Sans déduction de vétusté'}</span>
@@ -173,9 +188,9 @@ export function EdlDecompte() {
       <Carte>
         <h2 className="text-lg font-bold">Autres sommes restant dues</h2>
         <Champ id="autres" libelle="Loyers ou charges impayés (€)" inputMode="decimal" defaultValue={enEuros(decompte.autres_sommes_cents)} placeholder="0,00"
-          onBlur={(e) => { const c = centimes(e.target.value || '0'); if (c !== null && c !== decompte.autres_sommes_cents) void garder({ ...decompte, autres_sommes_cents: c }, retenues); }} />
+          onBlur={(e) => { const c = centimes(e.target.value || '0'); if (c !== null && c !== decompte.autres_sommes_cents) void garder({ autres_sommes_cents: c }); }} />
         <Champ id="motif" libelle="Précision" defaultValue={decompte.autres_sommes_motif ?? ''} placeholder="Loyer de novembre, régularisation de charges…"
-          onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== decompte.autres_sommes_motif) void garder({ ...decompte, autres_sommes_motif: v }, retenues); }} />
+          onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== decompte.autres_sommes_motif) void garder({ autres_sommes_motif: v }); }} />
       </Carte>
 
       <Carte>
