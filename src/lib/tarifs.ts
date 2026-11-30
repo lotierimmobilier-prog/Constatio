@@ -7,7 +7,7 @@ import { configure, supabase } from './supabase';
 
 export type Prix = Record<string, number>;
 /** Secours : les prix en vigueur au 26 novembre 2026, en centimes. */
-export const PRIX_SECOURS: Prix = { edl_unite: 990, pack_entree_sortie: 1490, pack_5: 4500, pack_10: 5900, offre_groupee: 2990, premium_investisseur: 990, premium_pro: 2990, prestation_sur_place: 18000, signature_electronique: 500 };
+export const PRIX_SECOURS: Prix = { edl_unite: 990, pack_entree_sortie: 1490, pack_5: 3490, pack_10: 5900, offre_groupee: 2990, premium_investisseur: 990, premium_pro: 2990, prestation_sur_place: 18000, signature_electronique: 500 };
 /** Prix d'un bail seul sur Signabail, pour le « au lieu de » de l'offre groupée. */
 const BAIL_SIGNABAIL = 1990;
 
@@ -19,8 +19,8 @@ const LIGNES: { code: string; nom: string; detail: string; mensuel?: boolean }[]
   { code: 'pack_5', nom: 'Pack 5 crédits', detail: 'Valables 24 mois' },
   { code: 'pack_10', nom: 'Pack 10 crédits', detail: 'Valables 24 mois' },
   { code: 'offre_groupee', nom: 'Bail Signabail + entrée + sortie', detail: 'Le bail et ses deux états des lieux' },
-  { code: 'premium_investisseur', nom: 'Premium Investisseur', detail: '12 états des lieux par an, relevés d’état illimités, historique par logement', mensuel: true },
-  { code: 'premium_pro', nom: 'Premium Pro', detail: 'Plusieurs utilisateurs, documents à votre en-tête, export vers votre logiciel', mensuel: true },
+  { code: 'premium_investisseur', nom: 'Premium Investisseur', detail: '24 états des lieux par an, relevés d’état illimités, historique par logement', mensuel: true },
+  { code: 'premium_pro', nom: 'Premium Pro', detail: '80 états des lieux par an, plusieurs utilisateurs, documents à votre en-tête, export vers votre logiciel', mensuel: true },
 ];
 /** Le barème de la page d'accueil : une offre retirée de la vente dans l'administration n'y figure plus. */
 export const bareme = (prix: Prix) => LIGNES.filter((l) => prix[l.code] !== undefined).map((l) => ({ ...l, centimes: prix[l.code], prix: `${euros(prix[l.code])}${l.mensuel ? ' / mois' : ''}` }));
