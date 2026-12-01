@@ -21,3 +21,14 @@ describe('photos', () => {
     expect(lieuPhoto({ latitude: null, longitude: null, precision_m: null })).toBeNull();
   });
 });
+
+import { cheminDocument, sansCopie } from './photos';
+describe('copies allégées pour le document', () => {
+  it('range la copie d’une photo dans le dossier « doc » de son état des lieux', () => {
+    expect(cheminDocument('org', 'edl', 'ph1')).toBe('org/edl/doc/ph1.jpg');
+  });
+  it('ne refait que les copies manquantes', () => {
+    expect(sansCopie([{ id: 'a' }, { id: 'b' }, { id: 'c' }], ['a.jpg', 'c.jpg']).map((p) => p.id)).toEqual(['b']);
+    expect(sansCopie([{ id: 'a' }], [])).toHaveLength(1);
+  });
+});

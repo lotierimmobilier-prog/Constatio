@@ -45,11 +45,14 @@ export function EdlApercu() {
     setMessage({ ton: 'succes', texte: 'Paiement reçu. La signature électronique s’active ci-dessous sous quelques instants.' });
   }, []);
 
+  const [progres, setProgres] = useState<{ faites: number; total: number } | null>(null);
   async function generer() {
     setConfirmer(false);
     setEtat('generation');
     setMessage(null);
-    const r = await genererDocument(id);
+    setProgres(null);
+    const r = await genererDocument(id, (faites, total) => setProgres(faites < total ? { faites, total } : null));
+    setProgres(null);
     if (r.statut === 'genere' || r.statut === 'deja') {
       setMessage({ ton: 'succes', texte: `Document généré.${'photos_manquantes' in r && r.photos_manquantes ? ` ${r.photos_manquantes} photo(s) n’ont pas pu être jointes : rouvrez l’état des lieux pour les reprendre.` : ''}` });
     } else if (r.statut === 'reseau') {
@@ -121,7 +124,7 @@ export function EdlApercu() {
             ) : (
               <>
                 <p className="text-sm text-discret">Sans filigrane, avec son empreinte numérique : c’est lui que les parties signeront.</p>
-                <Bouton disabled={etat === 'generation'} onClick={() => setConfirmer(true)} data-testid="generer">{etat === 'generation' ? 'Génération en cours…' : 'Générer le document définitif'}</Bouton>
+                <Bouton disabled={etat === 'generation'} onClick={() => setConfirmer(true)} data-testid="generer">{etat === 'generation' ? (progres ? `Préparation des photos : ${progres.faites} / ${progres.total}…` : 'Génération en cours…') : 'Générer le document définitif'}</Bouton>
               </>
             )}
           </Carte>
@@ -158,7 +161,7 @@ export function EdlApercu() {
             ) : (
               <>
                 <p className="text-sm">L’état des lieux est terminé, mais son document n’a pas pu être déposé. Relancez la génération : elle ne coûte rien.</p>
-                <Bouton disabled={etat === 'generation'} onClick={generer} data-testid="generer">{etat === 'generation' ? 'Génération en cours…' : 'Relancer la génération'}</Bouton>
+                <Bouton disabled={etat === 'generation'} onClick={generer} data-testid="generer">{etat === 'generation' ? (progres ? `Préparation des photos : ${progres.faites} / ${progres.total}…` : 'Génération en cours…') : 'Relancer la génération'}</Bouton>
               </>
             )}
             <p className="text-sm text-discret">Une erreur ? Tant que personne n’a signé, rouvrez l’état des lieux : le document actuel est retiré, et le nouveau ne coûte rien.</p>

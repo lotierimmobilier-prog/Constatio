@@ -73,9 +73,12 @@ export type Generation =
   | { statut: 'reseau' };
 
 /** Demande au serveur le document définitif. Tout ce qui attend sur l'appareil est envoyé d'abord. */
-export async function genererDocument(edlId: string): Promise<Generation> {
+export async function genererDocument(edlId: string, progres?: (faites: number, total: number) => void): Promise<Generation> {
   await local.synchroniser();
   if (local.lireEtat().enAttente > 0) return { statut: 'reseau' };
+  // Le document porte une copie allégée de chaque photo : on les dépose d'abord.
+  const edl = await local.lire<{ id: string; organisation_id: string }>('edl', edlId);
+  if (edl) { try { const { preparerPhotosDocument } = await import('./photos'); await preparerPhotosDocument(edl, progres); } catch { /* le serveur prendra les originaux */ } }
   const { data, error } = await supabase.functions.invoke('generer-pdf', { body: { edl_id: edlId } });
   let reponse = data as Generation | null;
   if (error) {
