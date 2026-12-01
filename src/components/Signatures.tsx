@@ -23,6 +23,7 @@ export function Signatures({ edlId, documentAdresse, onSigne }: { edlId: string;
   const [suivi, setSuivi] = useState<{ statut: 'payee' | 'en_signature' | 'signee'; demande_id: string | null; demandee_le: string | null; liens: { partie_id: string; url: string }[] } | null>(null);
   const [prix, setPrix] = useState<number | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [lienEnCours, setLienEnCours] = useState<string | null>(null);
   const [renonce, setRenonce] = useState(false);
   async function payerElectronique() {
     setOccupe(true); setErreur(null);
@@ -85,8 +86,11 @@ export function Signatures({ edlId, documentAdresse, onSigne }: { edlId: string;
     if (r.edl === 'signe') onSigne();
   }
   async function creerLien(partie: Partie) {
-    setErreur(null);
+    // Un seul lien à la fois par personne : un double appui ne lance pas deux demandes.
+    if (lienEnCours) return;
+    setErreur(null); setLienEnCours(partie.id);
     const r = await demander({ action: 'lien', edl_id: edlId, partie_id: partie.id });
+    setLienEnCours(null);
     if (r.statut !== 'ok') return setErreur(messageSignature(r));
     setLiens((l) => ({ ...l, [partie.id]: { lien: r.lien as string, expire_le: r.expire_le as string } }));
   }
@@ -174,7 +178,7 @@ export function Signatures({ edlId, documentAdresse, onSigne }: { edlId: string;
               {!s && enCours !== p.id && !electroniqueEnCours && (
                 <div className="grid grid-cols-2 gap-3">
                   <Bouton onClick={() => { setEnCours(p.id); setLu(false); setErreur(null); }} data-testid="signer-ici">Signer ici</Bouton>
-                  <Bouton variante="contour" onClick={() => creerLien(p)} data-testid="creer-lien">{liens[p.id] ? 'Nouveau lien' : 'Signer à distance'}</Bouton>
+                  <Bouton variante="contour" disabled={lienEnCours !== null} onClick={() => creerLien(p)} data-testid="creer-lien">{lienEnCours === p.id ? 'Création du lien…' : liens[p.id] ? 'Nouveau lien' : 'Signer à distance'}</Bouton>
                 </div>
               )}
               {!s && liens[p.id] && (

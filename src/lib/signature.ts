@@ -4,7 +4,22 @@ import { supabase } from './supabase';
 
 export interface ReponseSignature { statut: 'ok' | 'refuse' | 'reseau'; motif?: string; [cle: string]: unknown }
 
+/**
+ * Sur un réseau faible, une demande peut arriver au serveur sans que sa réponse revienne. On réessaie
+ * donc — mais seulement ce qui peut se répéter sans dommage : consulter, demander un lien, clore, relever.
+ */
+const REPETABLES = new Set(['consulter', 'lien', 'cloturer', 'dossier', 'electronique_relever']);
 export async function demander(corps: Record<string, unknown>): Promise<ReponseSignature> {
+  const essais = REPETABLES.has(String(corps.action)) ? 3 : 1;
+  let r: ReponseSignature = { statut: 'reseau' };
+  for (let i = 0; i < essais; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, 800 * i));
+    r = await demanderUneFois(corps);
+    if (r.statut !== 'reseau') break;
+  }
+  return r;
+}
+async function demanderUneFois(corps: Record<string, unknown>): Promise<ReponseSignature> {
   const { data, error } = await supabase.functions.invoke('signature', { body: corps });
   if (!error) return data as ReponseSignature;
   const contexte = (error as { context?: Response }).context;

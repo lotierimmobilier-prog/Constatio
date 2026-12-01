@@ -165,7 +165,11 @@ begin
   perform t.refuse('signature à distance sans lien', format('select public.edl_signer(%L, %L, ''a_distance'', null, null, ''x'', null, ''inconnu'')', e1, p_loc));
   perform public.edl_creer_jeton_signature(e1, p_loc, 'hash-1', a);
   perform public.edl_creer_jeton_signature(e1, p_loc, 'hash-2', a);
-  perform t.refuse('un lien remplacé ne vaut plus', format('select public.edl_signer(%L, %L, ''a_distance'', null, null, ''x'', null, ''hash-1'')', e1, p_loc));
+  -- Un second lien n'annule plus le premier (le lien déjà envoyé reste valable) ; cinq au plus par personne.
+  perform t.egal('un second lien n''annule pas le premier', (select count(*)::text from public.edl_jetons where partie_id = p_loc and usage = 'signature' and utilise_le is null and expire_le > now()), '2');
+  for i in 3..6 loop perform public.edl_creer_jeton_signature(e1, p_loc, 'hash-n' || i, a); end loop;
+  perform t.egal('cinq liens en attente au plus par personne', (select count(*)::text from public.edl_jetons where partie_id = p_loc and usage = 'signature' and utilise_le is null), '5');
+  perform t.refuse('le plus ancien des liens en trop ne vaut plus', format('select public.edl_signer(%L, %L, ''a_distance'', null, null, ''x'', null, ''hash-1'')', e1, p_loc));
   perform t.refuse('lien d''une autre personne', format('select public.edl_signer(%L, %L, ''a_distance'', null, null, ''x'', null, ''hash-2'')', e1, p_bail));
   perform t.refuse('lien déjà signé pour le bailleur', format('select public.edl_creer_jeton_signature(%L, %L, ''hash-3'', %L)', e1, p_bail, a));
   perform t.connecter(a);

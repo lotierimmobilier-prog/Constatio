@@ -104,6 +104,11 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   // Seule l'empreinte du jeton est en base.
   expect(sql(`select count(*) from public.edl_jetons where edl_id = '${edl}' and jeton_hash = '${createHash('sha256').update(lien.split('/').pop()!).digest('hex')}'`)).toBe('1');
 
+  // Demander un second lien n'annule pas le premier : celui qu'on vient d'envoyer reste valable.
+  await locataire.getByTestId('creer-lien').click();
+  await expect(page.getByTestId('lien-signature')).not.toHaveText(lien);
+  expect(sql(`select count(*) from public.edl_jetons where edl_id = '${edl}' and usage = 'signature' and utilise_le is null`)).toBe('2');
+
   const ailleurs = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const p2 = await ailleurs.newPage();
   await p2.goto('/signer/' + 'x'.repeat(43));
@@ -138,7 +143,7 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   const t = texte(fichier);
   for (const attendu of ['Dossier de preuve des signatures', 'MODE TEST', empreinte, 'Bailleur — ZZREC Vidal', 'Locataire — M. Hugo ZZREC Marty', "Sur place, sur l'appareil", 'À distance, par lien personnel', 'Lu et approuvé — signé électroniquement'])
     expect(t, attendu).toContain(attendu);
-  expect(sql(`select string_agg(evenement, ',' order by id) from public.edl_journal where edl_id = '${edl}' and evenement in ('signature', 'lien_cree', 'signe')`)).toBe('signature,lien_cree,signature,signe');
+  expect(sql(`select string_agg(evenement, ',' order by id) from public.edl_journal where edl_id = '${edl}' and evenement in ('signature', 'lien_cree', 'signe')`)).toBe('signature,lien_cree,lien_cree,signature,signe');
   // Le lien a servi : il ne signe plus rien.
   expect(sql(`select count(*) from public.edl_jetons where edl_id = '${edl}' and utilise_le is null`)).toBe('0');
   if (captures) await page.screenshot({ path: `${captures}/29-document-signe.png`, fullPage: true });
