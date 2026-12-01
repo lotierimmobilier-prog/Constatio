@@ -127,6 +127,8 @@ Deno.serve(async (requete) => {
 
     const service = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     const depot = await service.storage.from('edl').upload(chemin, pdf, { contentType: 'application/pdf', upsert: true });
+    // Trop de photos pour un seul fichier : on le dit, plutôt qu'une erreur muette.
+    if (depot.error && /exceeded the maximum allowed size|too large|413/i.test(depot.error.message)) throw new Refus(413, 'trop_lourd');
     if (depot.error) throw new Error(`dépôt : ${depot.error.message}`);
     lu(await service.rpc('edl_deposer_pdf', { p_edl: edl_id, p_chemin: chemin, p_sha256: sha256, p_acteur: qui.user.id, p_pages: pages, p_octets: pdf.length, p_cases: cases }));
     return json(200, { statut: 'genere', pdf_path: chemin, pdf_sha256: sha256, pages, photos_manquantes: manquantes });

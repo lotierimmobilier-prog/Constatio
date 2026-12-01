@@ -73,12 +73,33 @@ export type Generation =
   | { statut: 'reseau' };
 
 /** Demande au serveur le document définitif. Tout ce qui attend sur l'appareil est envoyé d'abord. */
-export async function genererDocument(edlId: string, progres?: (faites: number, total: number) => void): Promise<Generation> {
+export type EtapeGeneration = { phase: 'photos'; faites: number; total: number } | { phase: 'assemblage'; photos: number; ecouleMs: number };
+/**
+ * L'avancement affiché pendant la génération, de 0 à 100.
+ *   photos     : 5 → 70 %, au rythme réel des copies déposées ;
+ *   assemblage : 70 → 97 %, selon le temps écoulé (le serveur ne dit rien tant qu'il n'a pas fini :
+ *                environ 6 s, plus 0,1 s par photo) — jamais 100 % avant sa réponse.
+ */
+export function pourcentageGeneration(e: EtapeGeneration): number {
+  if (e.phase === 'photos') return Math.round(5 + 65 * (e.total ? Math.min(e.faites / e.total, 1) : 1));
+  const attendu = 6000 + 100 * e.photos;
+  return Math.min(97, Math.round(70 + 27 * (1 - Math.exp((-2 * e.ecouleMs) / attendu))));
+}
+
+export async function genererDocument(edlId: string, progres?: (etape: EtapeGeneration) => void): Promise<Generation> {
   await local.synchroniser();
   if (local.lireEtat().enAttente > 0) return { statut: 'reseau' };
   // Le document porte une copie allégée de chaque photo : on les dépose d'abord.
   const edl = await local.lire<{ id: string; organisation_id: string }>('edl', edlId);
-  if (edl) { try { const { preparerPhotosDocument } = await import('./photos'); await preparerPhotosDocument(edl, progres); } catch { /* le serveur prendra les originaux */ } }
+  let photos = 0;
+  if (edl) { try { const { preparerPhotosDocument } = await import('./photos'); await preparerPhotosDocument(edl, (faites, total) => { photos = total; progres?.({ phase: 'photos', faites, total }); }); } catch { /* le serveur prendra les originaux */ } }
+  // Le serveur assemble : on fait avancer l'affichage au temps écoulé, jusqu'à sa réponse.
+  const depart = Date.now();
+  progres?.({ phase: 'assemblage', photos, ecouleMs: 0 });
+  const battement = progres ? setInterval(() => progres({ phase: 'assemblage', photos, ecouleMs: Date.now() - depart }), 400) : null;
+  try { return await demanderDocument(edlId); } finally { if (battement) clearInterval(battement); }
+}
+async function demanderDocument(edlId: string): Promise<Generation> {
   const { data, error } = await supabase.functions.invoke('generer-pdf', { body: { edl_id: edlId } });
   let reponse = data as Generation | null;
   if (error) {

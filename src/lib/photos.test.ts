@@ -32,3 +32,23 @@ describe('copies allégées pour le document', () => {
     expect(sansCopie([{ id: 'a' }], [])).toHaveLength(1);
   });
 });
+
+import { pourcentageGeneration } from './document';
+describe('avancement de la génération', () => {
+  it('suit les photos de 5 à 70 %, puis l’assemblage jusqu’à 97 % au plus', () => {
+    expect(pourcentageGeneration({ phase: 'photos', faites: 0, total: 208 })).toBe(5);
+    expect(pourcentageGeneration({ phase: 'photos', faites: 104, total: 208 })).toBe(38);
+    expect(pourcentageGeneration({ phase: 'photos', faites: 208, total: 208 })).toBe(70);
+    expect(pourcentageGeneration({ phase: 'photos', faites: 0, total: 0 })).toBe(70);
+    expect(pourcentageGeneration({ phase: 'assemblage', photos: 208, ecouleMs: 0 })).toBe(70);
+    const milieu = pourcentageGeneration({ phase: 'assemblage', photos: 208, ecouleMs: 15_000 });
+    expect(milieu).toBeGreaterThan(80);
+    expect(milieu).toBeLessThan(97);
+    // Tant que le serveur n'a pas répondu, jamais 100 %.
+    expect(pourcentageGeneration({ phase: 'assemblage', photos: 208, ecouleMs: 600_000 })).toBe(97);
+  });
+  it('ne recule jamais', () => {
+    let avant = 0;
+    for (let t = 0; t <= 60_000; t += 400) { const p = pourcentageGeneration({ phase: 'assemblage', photos: 50, ecouleMs: t }); expect(p).toBeGreaterThanOrEqual(avant); avant = p; }
+  });
+});
