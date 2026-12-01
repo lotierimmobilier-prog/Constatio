@@ -338,8 +338,6 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   // ── Retour vers Signabail : l'état des lieux né d'un bail repart vers ce bail ───────────────
   // La signature l'a mis en file ; un faux Signabail, tenu par ce test, reçoit le message.
   expect(sql(`select statut || ' ' || bail_id || ' ' || message_id from public.signabail_envois where edl_id = '${edl}'`)).toBe(`attente bail_zzrec_1 constatio-edl-signe-${edl}`);
-  const { createServer } = await import('node:http');
-  const { createHmac } = await import('node:crypto');
   const recus: { signature: string; corps: string }[] = [];
   const fauxSignabail = createServer((q, rep) => {
     let corps = '';
