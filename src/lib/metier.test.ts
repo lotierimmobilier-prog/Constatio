@@ -136,3 +136,22 @@ describe('ergonomie', () => {
     expect(nommerLocataires([{ role: 'bailleur', prenom: '', nom: 'Vidal', ordre: 0 }])).toBe('');
   });
 });
+
+import { phrasesTypes } from './phrases';
+import { typeDepuisNom } from './trame';
+describe('ajouts du 1er décembre', () => {
+  it('propose « Vitre sale » pour les fenêtres', () => {
+    expect(phrasesTypes('fenetres')[0]).toBe('Vitre sale');
+    expect(phrasesTypes('fenetres')).toContain('Vitrage fêlé');
+    expect(phrasesTypes('porte')).not.toContain('Vitre sale');
+  });
+  it('offre la pièce « Grenier / combles »', () => {
+    expect(pieceType('grenier').label).toBe('Grenier / combles');
+    expect(typeDepuisNom('Combles aménagés')).toBe('grenier');
+    expect(typeDepuisNom('Grenier')).toBe('grenier');
+  });
+  it('prévoit les WC dans la salle de bain et la salle d’eau, sans les noter d’office', () => {
+    for (const piece of ['sdb', 'salle_eau']) expect(pieceType(piece).elements.map((e) => e.id)).toContain('wc');
+    expect(peutManquer('wc')).toBe(true);
+  });
+});

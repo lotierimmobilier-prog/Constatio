@@ -26,6 +26,8 @@ const COMMUN: ElementTrame[] = [
 ];
 const SIPHON = e('siphon', 'Siphon et évacuation');
 const JOINTS = e('joints', 'Joints et silicone');
+// Dans une salle de bain ou une salle d'eau, les WC ne sont pas toujours là : ils se notent, ou « Abs. ».
+const WC_DANS_PIECE = e('wc', 'WC (cuvette, abattant, chasse d’eau)');
 // Chaque élément n'est proposé qu'à UN endroit du modèle : la VMC et l'interphone dans « Équipements et
 // sécurité », la boîte aux lettres et le digicode avec les clés et moyens d'accès. Les états des lieux
 // déjà créés gardent leurs lignes : le modèle ne sert qu'à la création.
@@ -44,11 +46,11 @@ export const PIECES_TYPES: PieceTrame[] = [
     e('baignoire', 'Baignoire'), e('douche', 'Douche et receveur'), e('paroi', 'Paroi / rideau de douche'),
     e('robinet_douche', 'Robinetterie douche / baignoire'), e('lavabo', 'Lavabo / vasque'),
     e('robinet_lavabo', 'Robinetterie du lavabo'), e('meuble_vasque', 'Meuble vasque'), e('miroir', 'Miroir'),
-    SIPHON, JOINTS, e('seche_serviettes', 'Sèche-serviettes')] },
+    SIPHON, JOINTS, e('seche_serviettes', 'Sèche-serviettes'), WC_DANS_PIECE] },
   { id: 'salle_eau', label: 'Salle d’eau', zone: 'interieur', elements: [...COMMUN,
     e('douche', 'Douche et receveur'), e('paroi', 'Paroi / rideau de douche'), e('robinet_douche', 'Robinetterie de la douche'),
     e('lavabo', 'Lavabo / vasque'), e('robinet_lavabo', 'Robinetterie du lavabo'), e('meuble_vasque', 'Meuble vasque'),
-    e('miroir', 'Miroir'), SIPHON, JOINTS] },
+    e('miroir', 'Miroir'), SIPHON, JOINTS, WC_DANS_PIECE] },
   { id: 'wc', label: 'WC', zone: 'interieur', elements: [
     e('sol', 'Sol'), e('murs', 'Murs'), e('plafond', 'Plafond'), e('porte', 'Porte'), e('electricite', 'Prises, interrupteurs'),
     e('cuvette', 'Cuvette'), e('abattant', 'Abattant'), e('chasse', 'Chasse d’eau et mécanisme'),
@@ -58,6 +60,9 @@ export const PIECES_TYPES: PieceTrame[] = [
   { id: 'buanderie', label: 'Buanderie / cellier', zone: 'interieur', elements: [...COMMUN,
     e('raccordements', 'Arrivées et évacuations (lave-linge, sèche-linge)'), SIPHON, e('placard', 'Placards et étagères')] },
   { id: 'cave', label: 'Cave', zone: 'interieur', elements: [e('sol', 'Sol'), e('murs', 'Murs'), e('porte', 'Porte et serrure'), e('electricite', 'Éclairage')] },
+  { id: 'grenier', label: 'Grenier / combles', zone: 'interieur', elements: [
+    e('acces', 'Accès (trappe, escalier, échelle)'), e('sol', 'Sol / plancher'), e('murs', 'Murs'), e('charpente', 'Charpente et sous-toiture', 'Traces d’humidité, état apparent'),
+    e('isolation', 'Isolation', 'Type, épaisseur apparente'), e('fenetres', 'Fenêtres de toit'), e('electricite', 'Éclairage, prises')] },
   { id: 'garage', label: 'Garage', zone: 'interieur', elements: [e('sol', 'Sol'), e('porte', 'Porte / accès'), e('electricite', 'Éclairage')] },
   { id: 'parking', label: 'Place de parking', zone: 'exterieur', elements: [e('sol', 'Sol et marquage'), e('acces', 'Accès (barrière, portail, bip)')] },
   { id: 'balcon', label: 'Balcon / terrasse', zone: 'exterieur', elements: [e('sol', 'Sol'), e('garde_corps', 'Garde-corps'), e('evacuation', 'Évacuation des eaux')] },
@@ -98,7 +103,7 @@ export function typeDepuisNom(nom: string): string {
     [/salle d.?eau|douche/, 'salle_eau'], [/salle de bain|sdb/, 'sdb'], [/\bwc\b|toilette/, 'wc'],
     [/cuisine|kitchenette/, 'cuisine'], [/chambre/, 'chambre'], [/sejour|salon|piece principale|piece de vie|salle a manger/, 'sejour'],
     [/entree|hall|vestibule/, 'entree'], [/couloir|degagement|palier/, 'couloir'], [/bureau/, 'bureau'],
-    [/buanderie|cellier|arriere-cuisine/, 'buanderie'], [/cave/, 'cave'], [/garage|box/, 'garage'], [/parking|stationnement/, 'parking'],
+    [/buanderie|cellier|arriere-cuisine/, 'buanderie'], [/grenier|comble/, 'grenier'], [/cave/, 'cave'], [/garage|box/, 'garage'], [/parking|stationnement/, 'parking'],
     [/balcon|terrasse|loggia/, 'balcon'], [/jardin|cour\b|exterieur/, 'jardin'], [/piscine|spa/, 'piscine'], [/facade|toiture/, 'facade'],
   ];
   return regles.find(([motif]) => motif.test(n))?.[1] ?? 'autre';
@@ -116,7 +121,7 @@ const DETAILS_ANCIENS: Record<string, string> = { bal: 'N° / étiquette' };
  */
 const PEUT_MANQUER = new Set([
   'volets', 'chauffage', 'placard', 'tringles',
-  'baignoire', 'douche', 'paroi', 'meuble_vasque', 'seche_serviettes', 'lave_mains', 'robinet_lave_mains',
+  'baignoire', 'douche', 'paroi', 'wc', 'isolation', 'meuble_vasque', 'seche_serviettes', 'lave_mains', 'robinet_lave_mains',
   'hotte', 'plaques', 'raccordements',
   'detecteur_gaz', 'vmc', 'fibre', 'chauffe_eau', 'clim', 'interphone', 'digicode', 'bal',
   'arbres', 'massifs', 'potager', 'invasives', 'arrosage', 'portail', 'abri', 'eau_compost', 'robinet', 'volet', 'volets_ext',
