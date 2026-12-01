@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { photoTrousseau } from './trousseau';
@@ -52,6 +53,22 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
        insert into public.edl_cles (edl_id, nature, nombre, destination) values ('${edl}', 'cle', 1, 'Porte du garage');
        delete from public.credit_lots where organisation_id = '${org}';
        insert into public.credit_lots (organisation_id, origine, quantite, restant, expire_le) values ('${org}', 'geste_commercial', 1, 1, now() + interval '1 year');`);
+  // Liaison Quittancio : le compte est relié avant la signature, vers un faux Quittancio tenu par ce test.
+  const quittancio: { signature: string; corps: string }[] = [];
+  const fauxQuittancio = createServer((q, rep) => {
+    let corps = '';
+    q.on('data', (d) => { corps += d; });
+    q.on('end', () => {
+      quittancio.push({ signature: String(q.headers['x-partenaire-signature'] ?? ''), corps });
+      rep.setHeader('Content-Type', 'application/json');
+      // Comme le vrai : un message d'essai est contrôlé puis ignoré.
+      rep.end(JSON.stringify({ statut: q.url === '/api/liaison/documents' ? (JSON.parse(corps).test ? 'ignore' : 'recu') : 'inconnu' }));
+    });
+  });
+  await new Promise<void>((ok) => fauxQuittancio.listen(54397, '127.0.0.1', ok));
+  const SECRET_Q = 'ZZREC0123456789abcdefghijklmnopqrstuv';
+  sql(`insert into private.cles_service (nom, valeur) values ('quittancio_url', 'http://127.0.0.1:54397/api/liaison'), ('quittancio_secret', '${SECRET_Q}') on conflict (nom) do update set valeur = excluded.valeur;
+       select public.quittancio_relier_enregistrer('${org}', (select user_id from public.organisation_membres where organisation_id = '${org}' and role = 'proprietaire'), '${email}', 'Agence ZZREC');`);
   await photoTrousseau(page, edl);
   await page.goto(`/app/edl/${edl}/apercu`);
   await page.getByTestId('generer').click();
@@ -123,6 +140,52 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   // Le lien a servi : il ne signe plus rien.
   expect(sql(`select count(*) from public.edl_jetons where edl_id = '${edl}' and utilise_le is null`)).toBe('0');
   if (captures) await page.screenshot({ path: `${captures}/29-document-signe.png`, fullPage: true });
+
+  // ── Quittancio : l'état des lieux signé part vers le compte relié ───────────────────────────
+  try {
+    expect(sql(`select statut || ' ' || message_id from public.quittancio_envois where edl_id = '${edl}'`)).toBe(`attente constatio-edl-termine-${edl}`);
+    const vider = async () => (await fetch('http://127.0.0.1:54321/functions/v1/quittancio', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-releve': sql('select public.cle_releve()') }, body: '{"action":"expedier"}' })).json();
+    const signatureValide = (m: { signature: string; corps: string }) => {
+      const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(m.signature) ?? [];
+      return !!t && createHmac('sha256', SECRET_Q).update(`${t}.${m.corps}`).digest('hex') === v1;
+    };
+    // Mode test : le message part quand même, marqué « test: true » ; Quittancio le contrôle et répond « ignore ».
+    expect(await vider()).toMatchObject({ statut: 'ok', traites: 1, essais: 1, envoyes: 0, abandonnes: 0 });
+    expect(quittancio).toHaveLength(1);
+    expect(signatureValide(quittancio[0])).toBe(true);
+    const essai = JSON.parse(quittancio[0].corps);
+    expect(essai).toMatchObject({ id: `constatio-edl-termine-${edl}`, source: 'constatio', type: 'edl.termine', test: true, compte: { id: org, email }, logement: { adresse: '8 rue de la Signature', code_postal: '34500', ville: 'Béziers' }, locataires: [{ nom: 'ZZREC Marty' }] });
+    expect(essai.document.sha256).toBe(empreinteSigne);
+    expect(createHash('sha256').update(Buffer.from(essai.document.pdf_base64, 'base64')).digest('hex')).toBe(empreinteSigne);
+    // Minimisation : ni prénom, ni adresse e-mail de locataire.
+    expect(quittancio[0].corps).not.toContain('hugo.marty');
+    expect(quittancio[0].corps).not.toContain('Hugo');
+    expect(sql(`select statut || ' ' || resultat || ' ' || essai || ' ' || (octets > 1000) || ' ' || coalesce(motif, 'aucun') from public.quittancio_envois where edl_id = '${edl}'`)).toBe('envoye ignore true true aucun');
+    expect(sql(`select details ->> 'resultat' from public.edl_journal where edl_id = '${edl}' and evenement = 'quittancio_envoye'`)).toBe('ignore');
+    // Rien ne repart tout seul une fois l'essai conclu.
+    expect(await vider()).toMatchObject({ traites: 0 });
+    // Hors mode test, après un renvoi : le même identifiant, « test: false », et Quittancio range le document.
+    sql(`update public.parametres set valeur = 'false' where cle = 'mode_test';
+         update public.quittancio_envois set statut = 'attente', resultat = null, termine_le = null, prochain_essai = now() where edl_id = '${edl}';`);
+    expect(await vider()).toMatchObject({ traites: 1, envoyes: 1, essais: 0 });
+    expect(JSON.parse(quittancio[1].corps)).toMatchObject({ id: `constatio-edl-termine-${edl}`, test: false });
+    expect(signatureValide(quittancio[1])).toBe(true);
+    expect(sql(`select statut || ' ' || resultat || ' ' || essai from public.quittancio_envois where edl_id = '${edl}'`)).toBe('envoye recu false');
+    // PDF plus lourd que la limite : rien ne part, la taille est gardée pour un renvoi après réglage.
+    sql(`update public.parametres set valeur = '1048576' where cle = 'quittancio_pdf_max_octets';
+         update public.quittancio_envois set statut = 'attente', resultat = null, termine_le = null, prochain_essai = now() where edl_id = '${edl}';`);
+    expect(Number(sql(`select octets from public.quittancio_envois where edl_id = '${edl}'`))).toBeLessThan(1048576);
+    // Sans réglage ni secret : la file attend, sans consommer d'essai, en mode test comme en mode réel.
+    sql(`update public.parametres set valeur = 'true' where cle = 'mode_test'; delete from private.cles_service where nom = 'quittancio_secret'`);
+    const essaisAvant = sql(`select tentatives from public.quittancio_envois where edl_id = '${edl}'`);
+    expect(await vider()).toMatchObject({ statut: 'ok', en_attente: 1, motif: 'quittancio_non_regle' });
+    expect(sql(`select tentatives || ' ' || statut from public.quittancio_envois where edl_id = '${edl}'`)).toBe(`${essaisAvant} attente`);
+    expect(quittancio).toHaveLength(2);
+  } finally {
+    sql(`update public.parametres set valeur = 'true' where cle = 'mode_test'; update public.parametres set valeur = '2097152' where cle = 'quittancio_pdf_max_octets';
+         delete from private.cles_service where nom like 'quittancio_%'; delete from public.quittancio_envois where edl_id = '${edl}'; delete from public.liaison_quittancio where organisation_id = '${org}';`);
+    await new Promise<void>((ok) => fauxQuittancio.close(() => ok()));
+  }
 
   // ── E-mails : à la signature, chaque partie reçoit le lien de son exemplaire ─────────────
   expect(sql(`select type || ' ' || (envoye_le is null) from public.courriels where edl_id = '${edl}'`)).toBe('document_signe true');

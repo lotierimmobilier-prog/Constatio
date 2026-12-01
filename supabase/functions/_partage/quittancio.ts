@@ -12,8 +12,16 @@
 // famille des locataires, PDF). Ni e-mail ni téléphone de locataire, ni dépôt de garantie, ni photo à part.
 import { signer } from './signature.ts';
 
-/** Le PDF doit tenir en 2 Mo (limite de Quittancio, comme son dépôt à la main). */
+/** Le PDF doit tenir en 2 Mo (limite de Quittancio, comme son dépôt à la main). C'est la valeur par défaut :
+ *  la limite en vigueur se règle dans l'administration (paramètre « quittancio_pdf_max_octets »). */
 export const PDF_MAX_OCTETS = 2 * 1024 * 1024;
+/** La limite réglée, ramenée entre 1 et 20 Mo ; la valeur par défaut si elle est absente ou illisible. */
+export function limitePdf(reglee: unknown): number {
+  const n = typeof reglee === 'number' ? reglee : typeof reglee === 'string' && /^\d+$/.test(reglee) ? Number(reglee) : NaN;
+  return Number.isFinite(n) ? Math.min(Math.max(Math.round(n), 1024 * 1024), 20 * 1024 * 1024) : PDF_MAX_OCTETS;
+}
+/** « 2,4 Mo » : pour les notes du journal et l'écran d'administration. */
+export const enMo = (octets: number) => `${(octets / (1024 * 1024)).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Mo`;
 /** Un état des lieux resté inconnu de Quittancio est réessayé pendant quatorze jours, puis abandonné. */
 export const DELAI_INCONNU_JOURS = 14;
 /** Échecs techniques (réseau, 401, 429, 5xx) tolérés avant d'abandonner : un toutes les quinze minutes, soit trois heures. */
@@ -128,30 +136,32 @@ export function nomsLocataires(parties: { prenom?: string | null; nom: string }[
   return sortie;
 }
 
-export type MessageEdl = { ok: true; id: string; corps: string; sha256: string; octets: number } | { ok: false; motif: 'pdf_vide' | 'pdf_illisible' | 'pdf_trop_lourd'; detail: string };
+export type MessageEdl = { ok: true; id: string; corps: string; sha256: string; octets: number; test: boolean } | { ok: false; motif: 'pdf_vide' | 'pdf_illisible' | 'pdf_trop_lourd'; detail: string; octets: number };
 
-/** Construit le corps JSON du message. Refuse un PDF vide, qui n'en est pas un, ou de plus de 2 Mo (le motif est journalisé par l'appelant). */
-export async function construireMessageEdl(e: EdlAEnvoyer, pdf: Uint8Array, maintenant = Date.now()): Promise<MessageEdl> {
-  if (pdf.length === 0) return { ok: false, motif: 'pdf_vide', detail: 'le PDF signé est vide' };
-  if (pdf.length > PDF_MAX_OCTETS) return { ok: false, motif: 'pdf_trop_lourd', detail: `le PDF signé pèse ${pdf.length} octets (limite ${PDF_MAX_OCTETS})` };
-  if (String.fromCharCode(...pdf.subarray(0, 5)) !== '%PDF-') return { ok: false, motif: 'pdf_illisible', detail: 'le fichier ne commence pas par %PDF-' };
+/** Construit le corps JSON du message. Refuse un PDF vide, qui n'en est pas un, ou plus lourd que la limite (le motif et la taille sont journalisés par l'appelant).
+ *  `test` : message d'essai (mode test, compte de recette). Il part quand même : Quittancio contrôle la signature et la forme, puis répond « ignore ». */
+export async function construireMessageEdl(e: EdlAEnvoyer, pdf: Uint8Array, o: { maintenant?: number; test?: boolean; maxOctets?: number } = {}): Promise<MessageEdl> {
+  const max = o.maxOctets ?? PDF_MAX_OCTETS, test = o.test === true, maintenant = o.maintenant ?? Date.now();
+  if (pdf.length === 0) return { ok: false, motif: 'pdf_vide', detail: 'le PDF signé est vide', octets: 0 };
+  if (pdf.length > max) return { ok: false, motif: 'pdf_trop_lourd', detail: `le PDF signé pèse ${enMo(pdf.length)} (${pdf.length} octets), la limite est de ${enMo(max)}`, octets: pdf.length };
+  if (String.fromCharCode(...pdf.subarray(0, 5)) !== '%PDF-') return { ok: false, motif: 'pdf_illisible', detail: 'le fichier ne commence pas par %PDF-', octets: pdf.length };
   const id = idMessageEdl(e.edlId);
   const sha256 = await empreinteSha256(pdf);
   const corps = JSON.stringify({
-    id, source: 'constatio', type: 'edl.termine', test: false, cree_le: new Date(maintenant).toISOString(),
+    id, source: 'constatio', type: 'edl.termine', test, cree_le: new Date(maintenant).toISOString(),
     compte: { id: texte(e.compte.id, 200), email: texte(e.compte.email, 254).toLowerCase() },
     logement: { adresse: texte(e.logement.adresse, 200), code_postal: texte(e.logement.code_postal, 10), ville: texte(e.logement.ville, 100) },
     locataires: nomsLocataires(e.locataires),
     document: { nom: nomDocument(e.type, e.dateEdl), sha256, pdf_base64: enBase64(pdf) },
   });
-  return { ok: true, id, corps, sha256, octets: pdf.length };
+  return { ok: true, id, corps, sha256, octets: pdf.length, test };
 }
 
 // ── Réponse à un envoi : que faire du message ? ──────────────────────────────────────────────
 export type Issue =
   | { sort: 'definitif'; resultat: 'recu' | 'deja' | 'refuse' | 'ignore' }      // Quittancio a répondu : on n'insiste pas
   | { sort: 'inconnu' }                                                        // compte pas (ou plus) relié : on réessaie quatorze jours
-  | { sort: 'abandon'; motif: string }                                         // 400/413 : le renvoyer à l'identique ne changerait rien
+  | { sort: 'abandon'; motif: string; code: 'format' | 'refus_taille' }       // 400/413 : le renvoyer à l'identique ne changerait rien
   | { sort: 'echec'; motif: string };                                          // 401/429/5xx/réseau : on réessaie, un nombre limité de fois
 
 export function interpreterReponse(http: number, corps: unknown): Issue {
@@ -161,37 +171,39 @@ export function interpreterReponse(http: number, corps: unknown): Issue {
     if (statut === 'inconnu') return { sort: 'inconnu' };
     return { sort: 'echec', motif: 'réponse 200 sans statut reconnu' };
   }
-  if (http === 400) return { sort: 'abandon', motif: 'message refusé par Quittancio (400, format)' };
-  if (http === 413) return { sort: 'abandon', motif: 'message refusé par Quittancio (413, trop lourd)' };
+  if (http === 400) return { sort: 'abandon', motif: 'message refusé par Quittancio (400, format)', code: 'format' };
+  if (http === 413) return { sort: 'abandon', motif: 'message refusé par Quittancio (413, trop lourd)', code: 'refus_taille' };
   if (http === 401) return { sort: 'echec', motif: 'signature refusée par Quittancio (401) : secrets différents ?' };
   if (http === 503) return { sort: 'echec', motif: 'liaison non réglée chez Quittancio (503)' };
   if (http === 0) return { sort: 'echec', motif: 'Quittancio injoignable (réseau)' };
   return { sort: 'echec', motif: `réponse inattendue de Quittancio (${http})` };
 }
 
+/** Pourquoi une ligne attend encore ou s'est arrêtée : sert au suivi de l'administration (comptage, renvoi). */
+export type Motif = 'inconnu' | 'echec' | 'format' | 'refus_taille' | 'pdf_trop_lourd' | 'pdf_vide' | 'pdf_illisible' | 'empreinte' | 'sans_document' | 'liaison_retiree';
 export type Decision =
-  | { statut: 'attente'; prochain: Date; echecs: number; note: string | null }
+  | { statut: 'attente'; prochain: Date; echecs: number; note: string | null; motif: Motif }
   | { statut: 'envoye'; resultat: string; note: string | null }
-  | { statut: 'abandonne'; note: string };
+  | { statut: 'abandonne'; note: string; motif: Motif };
 
 /** Après une réponse : le nouvel état de la ligne de la file. */
 export function decider(issue: Issue, o: { creeLe: Date; echecs: number; maintenant?: Date }): Decision {
   const now = o.maintenant ?? new Date();
   const dans = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
   switch (issue.sort) {
-    case 'definitif': return { statut: 'envoye', resultat: issue.resultat, note: issue.resultat === 'refuse' ? 'Quittancio a refusé le document (visible chez le bailleur)' : null };
-    case 'abandon': return { statut: 'abandonne', note: issue.motif };
+    case 'definitif': return { statut: 'envoye', resultat: issue.resultat, note: issue.resultat === 'refuse' ? 'Quittancio a refusé le document (visible chez le bailleur)' : issue.resultat === 'ignore' ? 'message d’essai : Quittancio l’a contrôlé sans le ranger' : null };
+    case 'abandon': return { statut: 'abandonne', note: issue.motif, motif: issue.code };
     case 'inconnu': {
       const limite = o.creeLe.getTime() + DELAI_INCONNU_JOURS * 86_400_000;
       return now.getTime() >= limite
-        ? { statut: 'abandonne', note: `compte inconnu de Quittancio pendant ${DELAI_INCONNU_JOURS} jours : abandon` }
-        : { statut: 'attente', prochain: dans(PAUSE_ECHEC_MINUTES), echecs: o.echecs, note: 'compte pas encore relié chez Quittancio : nouvel essai' };
+        ? { statut: 'abandonne', note: `compte inconnu de Quittancio pendant ${DELAI_INCONNU_JOURS} jours : abandon`, motif: 'inconnu' }
+        : { statut: 'attente', prochain: dans(PAUSE_ECHEC_MINUTES), echecs: o.echecs, note: 'compte pas encore relié chez Quittancio : nouvel essai', motif: 'inconnu' };
     }
     case 'echec': {
       const echecs = o.echecs + 1;
       return echecs >= ECHECS_MAX
-        ? { statut: 'abandonne', note: `${issue.motif} — abandon après ${echecs} essais` }
-        : { statut: 'attente', prochain: dans(PAUSE_ECHEC_MINUTES), echecs, note: issue.motif };
+        ? { statut: 'abandonne', note: `${issue.motif} — abandon après ${echecs} essais`, motif: 'echec' }
+        : { statut: 'attente', prochain: dans(PAUSE_ECHEC_MINUTES), echecs, note: issue.motif, motif: 'echec' };
     }
   }
 }
@@ -215,4 +227,13 @@ export async function poster(base: string, chemin: 'relier' | 'documents', secre
   } catch {
     return { http: 0, corps: null };
   }
+}
+
+// ── Titulaire de plusieurs comptes : lequel relier ? ─────────────────────────────────────────
+export type ChoixCompte = { ok: true; organisation: string } | { ok: false; motif: 'titulaire' | 'choisir' | 'pas_titulaire' };
+/** Le compte à relier parmi ceux dont l'appelant est titulaire : celui qu'il désigne, ou le seul qu'il a. */
+export function choisirCompte(titulaireDe: string[], demande: unknown): ChoixCompte {
+  if (!titulaireDe.length) return { ok: false, motif: 'titulaire' };
+  if (typeof demande === 'string' && demande) return titulaireDe.includes(demande) ? { ok: true, organisation: demande } : { ok: false, motif: 'pas_titulaire' };
+  return titulaireDe.length === 1 ? { ok: true, organisation: titulaireDe[0] } : { ok: false, motif: 'choisir' };
 }

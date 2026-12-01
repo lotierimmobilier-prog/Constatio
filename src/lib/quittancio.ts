@@ -15,9 +15,16 @@ export async function lireLiaison(organisationId: string): Promise<Liaison | nul
   return (data as Liaison | null) ?? null;
 }
 
-/** Envoie le code saisi par le titulaire. */
-export async function relier(code: string): Promise<ResultatLiaison> {
-  const { data, error } = await supabase.functions.invoke('quittancio-relier', { body: { code } });
+export interface CompteTitulaire { organisation_id: string; nom: string; relie_a: string | null; relie_le: string | null }
+/** Les comptes dont l'utilisateur est titulaire. null si la base ne connaît pas encore cette liste : on s'en tient alors au compte affiché. */
+export async function comptesTitulaire(): Promise<CompteTitulaire[] | null> {
+  const { data, error } = await supabase.rpc('quittancio_comptes');
+  return error || !Array.isArray(data) ? null : (data as CompteTitulaire[]);
+}
+
+/** Envoie le code saisi par le titulaire, pour le compte choisi (indispensable s'il en a plusieurs). */
+export async function relier(code: string, organisationId?: string): Promise<ResultatLiaison> {
+  const { data, error } = await supabase.functions.invoke('quittancio-relier', { body: organisationId ? { code, organisation_id: organisationId } : { code } });
   if (error) {
     const contexte = (error as { context?: Response }).context;
     if (contexte?.status === 401) return { ton: 'erreur', texte: 'Votre session a expiré : reconnectez-vous.' };
@@ -29,8 +36,9 @@ export async function relier(code: string): Promise<ResultatLiaison> {
 }
 
 /** Oublie la liaison ici et arrête les envois. Quittancio garde ce qu'il a déjà reçu. */
-export async function delier(): Promise<ResultatLiaison> {
-  const { error } = await supabase.rpc('quittancio_delier');
+export async function delier(organisationId?: string): Promise<ResultatLiaison> {
+  // Le compte n'est précisé que si l'utilisateur en a plusieurs : l'appel reste compris d'une base pas encore mise à jour.
+  const { error } = organisationId ? await supabase.rpc('quittancio_delier', { p_org: organisationId }) : await supabase.rpc('quittancio_delier');
   if (error) return { ton: 'erreur', texte: error.code === '42501' || error.code === 'P0001' ? error.message : GENERIQUE };
   return { ton: 'succes', texte: 'Compte délié : plus aucun état des lieux n’est envoyé à Quittancio.' };
 }

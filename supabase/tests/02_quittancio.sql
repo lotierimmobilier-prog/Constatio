@@ -50,6 +50,8 @@ declare
   p_bail uuid := gen_random_uuid(); p_loc uuid := gen_random_uuid(); p_bail2 uuid := gen_random_uuid(); p_loc2 uuid := gen_random_uuid();
   pc_bail uuid := gen_random_uuid(); pc_loc uuid := gen_random_uuid();
   s1 text := repeat('a', 64);
+  org_a2 uuid := gen_random_uuid();
+  x1 uuid := gen_random_uuid(); x2 uuid := gen_random_uuid(); x3 uuid := gen_random_uuid(); x4 uuid := gen_random_uuid(); x5 uuid := gen_random_uuid(); x6 uuid := gen_random_uuid();
 begin
   insert into auth.users (id, email, raw_user_meta_data) values
     (a, 'zzrec-a@example.test', '{"nom":"ZZREC Vidal"}'),
@@ -169,6 +171,99 @@ begin
   perform t.connecter(b);
   perform t.egal('le suivi compte les envois', public.admin_quittancio() #>> '{envois,abandonne}', '1');
   perform t.egal('le suivi ne porte aucun nom ni adresse', ((public.admin_quittancio())::text ~* '(Balances|Marty|Vidal|zzrec-a)')::text, 'false');
+
+  -- ── Améliorations (migration 26) ─────────────────────────────────────────────────────────────────────
+  -- Titulaire de plusieurs comptes : il choisit lequel relier, lequel délier -----------------------------
+  perform t.role('postgres');
+  insert into public.organisations (id, nom) values (org_a2, 'ZZREC SCI des Balances');
+  insert into public.organisation_membres (organisation_id, user_id, role) values (org_a2, a, 'proprietaire');
+  perform t.connecter(a);
+  perform t.egal('A voit ses deux comptes, aucun relié', (select string_agg((x ->> 'nom') || ':' || coalesce(x ->> 'relie_a', 'non'), ' | ' order by x ->> 'nom') from jsonb_array_elements(public.quittancio_comptes()) x),
+    (select string_agg(nom || ':non', ' | ' order by nom) from public.organisations where id in (org_a, org_a2)));
+  perform t.connecter(c);
+  perform t.egal('C ne voit que son compte', jsonb_array_length(public.quittancio_comptes())::text, '1');
+  perform t.egal('C ne voit pas les comptes de A', ((public.quittancio_comptes())::text like '%Balances%')::text, 'false');
+  perform t.role('anon');
+  perform t.refuse('un visiteur ne liste aucun compte', 'select public.quittancio_comptes()');
+  perform t.role('service_role');
+  perform t.refuse('un collaborateur ne relie pas le second compte', format('select public.quittancio_relier_enregistrer(%L, %L, ''zzrec-c@example.test'', ''X'')', org_a2, c));
+  perform public.quittancio_relier_enregistrer(org_a, a, 'zzrec-a@example.test', 'Agence ZZREC');
+  perform public.quittancio_relier_enregistrer(org_a2, a, 'zzrec-a@example.test', 'SCI ZZREC');
+  perform t.connecter(a);
+  perform t.egal('les deux comptes sont reliés, chacun à son compte Quittancio',
+    (select string_agg(x ->> 'relie_a', ',' order by x ->> 'relie_a') from jsonb_array_elements(public.quittancio_comptes()) x), 'Agence ZZREC,SCI ZZREC');
+  perform t.refuse('deux comptes reliés : délier sans dire lequel', 'select public.quittancio_delier()');
+  perform t.refuse('délier le compte d''un autre', format('select public.quittancio_delier(%L)', org_c));
+  perform public.quittancio_delier(org_a2);
+  perform t.egal('seul le compte choisi est délié', (select string_agg(nom_compte, ',') from public.liaison_quittancio), 'Agence ZZREC');
+  perform t.egal('un seul compte relié : délier sans préciser reste possible', (select count(*)::text from public.liaison_quittancio where organisation_id = org_a), '1');
+
+  -- Suivi : nombre d'envois par issue, sans aucun contenu ---------------------------------------------------
+  perform t.role('postgres');
+  insert into public.edl (id, organisation_id, logement_id, type) select g, org_a, log_a, 'entrant' from unnest(array[x1, x2, x3, x4, x5, x6]) g;
+  insert into public.quittancio_envois (edl_id, organisation_id, message_id, statut, resultat, motif, octets, essai, termine_le, note) values
+    (x1, org_a, 'constatio-edl-termine-' || x1, 'envoye',    'recu',   null,             812000,  false, now(), null),
+    (x2, org_a, 'constatio-edl-termine-' || x2, 'envoye',    'refuse', null,             900000,  false, now(), 'Quittancio a refusé le document (visible chez le bailleur)'),
+    (x3, org_a, 'constatio-edl-termine-' || x3, 'envoye',    'ignore', null,             700000,  true,  now(), 'message d’essai : Quittancio l’a contrôlé sans le ranger'),
+    (x4, org_a, 'constatio-edl-termine-' || x4, 'attente',   null,     'inconnu',        650000,  false, null,  'compte pas encore relié chez Quittancio : nouvel essai'),
+    (x5, org_a, 'constatio-edl-termine-' || x5, 'abandonne', null,     'pdf_trop_lourd', 3145728, false, now(), 'non envoyé : le PDF signé pèse 3,0 Mo (3145728 octets), la limite est de 2,0 Mo'),
+    (x6, org_a, 'constatio-edl-termine-' || x6, 'envoye',    'deja',   null,             812000,  false, now(), null);
+  perform set_config('t.x1', (select id::text from public.quittancio_envois where edl_id = x1), false);
+  perform set_config('t.x5', (select id::text from public.quittancio_envois where edl_id = x5), false);
+  perform set_config('t.e2', (select id::text from public.quittancio_envois where edl_id = e2), false);
+  perform t.refuse('motif inventé', format('update public.quittancio_envois set motif = ''autre'' where edl_id = %L', x4));
+  perform t.refuse('taille négative', format('update public.quittancio_envois set octets = -1 where edl_id = %L', x4));
+  perform t.connecter(a);
+  perform t.refuse('un client lit les compteurs', 'select public.admin_quittancio()');
+  perform t.connecter(b);
+  perform t.egal('compteurs par issue', (select format('reçus %s, déjà %s, refusés %s, essais %s, inconnus %s, abandonnés %s, en attente %s, trop lourds %s',
+      k ->> 'recus', k ->> 'deja_recus', k ->> 'refuses', k ->> 'essais', k ->> 'inconnus', k ->> 'abandonnes', k ->> 'en_attente', k ->> 'trop_lourds') from (select public.admin_quittancio() -> 'compteurs' k) s),
+    'reçus 1, déjà 1, refusés 1, essais 1, inconnus 1, abandonnés 2, en attente 1, trop lourds 1');
+  perform t.egal('le suivi enrichi ne porte toujours aucun nom ni adresse', ((public.admin_quittancio())::text ~* '(Balances|Marty|Vidal|zzrec-a|Béziers|34500)')::text, 'false');
+  perform t.egal('la taille du PDF trop lourd est gardée', (select (x ->> 'motif') || ' ' || (x ->> 'octets') from jsonb_array_elements(public.admin_quittancio() -> 'a_renvoyer') x where x ->> 'id' = current_setting('t.x5')), 'pdf_trop_lourd 3145728');
+  perform t.egal('un envoi arrêté par déliaison ne se propose pas au renvoi', (select count(*)::text from jsonb_array_elements(public.admin_quittancio() -> 'a_renvoyer') x where x ->> 'motif' = 'liaison_retiree'), '0');
+
+  -- Limite de taille du PDF : super administrateur, entre 1 et 20 Mo ------------------------------------------
+  perform t.egal('limite par défaut : 2 Mo', (public.admin_quittancio() ->> 'pdf_max_octets'), '2097152');
+  perform t.refuse('limite trop basse', 'select public.admin_quittancio_limite(0.5)');
+  perform t.refuse('limite trop haute', 'select public.admin_quittancio_limite(50)');
+  perform t.connecter(a);
+  perform t.refuse('un client règle la limite', 'select public.admin_quittancio_limite(4)');
+  perform t.connecter(b);
+  perform t.egal('limite relevée à 4 Mo', public.admin_quittancio_limite(4)::text, '4194304');
+  perform t.role('service_role');
+  perform t.egal('le serveur lit la limite réglée', public.cles_quittancio() ->> 'pdf_max_octets', '4194304');
+  perform t.role('postgres');
+  update public.parametres set valeur = '"n''importe quoi"' where cle = 'quittancio_pdf_max_octets';
+  perform t.role('service_role');
+  perform t.egal('réglage abîmé : retour à 2 Mo', public.cles_quittancio() ->> 'pdf_max_octets', '2097152');
+  perform t.role('postgres');
+  update public.parametres set valeur = '999999999' where cle = 'quittancio_pdf_max_octets';
+  perform t.role('service_role');
+  perform t.egal('réglage démesuré : plafonné à 20 Mo', public.cles_quittancio() ->> 'pdf_max_octets', '20971520');
+
+  -- Renvoi manuel d'un envoi arrêté ---------------------------------------------------------------------------
+  perform t.connecter(a);
+  perform t.refuse('un client relance un envoi', format('select public.admin_quittancio_renvoyer(%L)', current_setting('t.x5')));
+  perform t.connecter(b);
+  perform t.refuse('envoi introuvable', format('select public.admin_quittancio_renvoyer(%L)', gen_random_uuid()));
+  perform t.refuse('un envoi déjà reçu ne se relance pas', format('select public.admin_quittancio_renvoyer(%L)', current_setting('t.x1')));
+  perform t.refuse('état des lieux pas signé : rien à renvoyer', format('select public.admin_quittancio_renvoyer(%L)', current_setting('t.x5')));
+  perform t.egal('état des lieux signé et compte relié : relancé', public.admin_quittancio_renvoyer(current_setting('t.e2')::uuid), 'attente');
+  perform t.role('service_role');
+  perform t.egal('la ligne repart de zéro, sans perdre son identifiant',
+    (select statut || ' ' || echecs || ' ' || relances || ' ' || coalesce(motif, 'aucun') || ' ' || (relance_le is not null) || ' ' || message_id from public.quittancio_envois where edl_id = e2),
+    'attente 0 1 aucun true constatio-edl-termine-' || e2);
+  perform t.connecter(b);
+  perform t.egal('le renvoi est tracé dans le journal de l''administration', ((public.admin_journal_lire(50))::text like '%quittancio.renvoi%')::text, 'true');
+  perform t.refuse('un envoi reparti ne se relance pas deux fois', format('select public.admin_quittancio_renvoyer(%L)', current_setting('t.e2')));
+  -- Compte délié entre-temps : plus rien à renvoyer.
+  perform t.role('postgres');
+  update public.quittancio_envois set statut = 'abandonne', motif = 'echec', termine_le = now() where edl_id = e2;
+  perform t.connecter(a);
+  perform public.quittancio_delier();
+  perform t.connecter(b);
+  perform t.refuse('compte délié : rien à renvoyer', format('select public.admin_quittancio_renvoyer(%L)', current_setting('t.e2')));
 
   -- Purge d'un état des lieux : la file part avec lui ----------------------------------------------------
   perform t.role('service_role');

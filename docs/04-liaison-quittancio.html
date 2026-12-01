@@ -81,7 +81,7 @@ POST {base}/documents
       <tr><td>200 <code>inconnu</code></td><td>Quittancio ne connaît plus ce compte : nouvel essai tous les quarts d'heure pendant 14 jours, puis abandon.</td></tr>
       <tr><td>400, 413</td><td>Abandon immédiat, motif journalisé (renvoyer à l'identique ne changerait rien).</td></tr>
       <tr><td>401, 503, réseau, autre</td><td>Réessai toutes les 15 minutes, 12 essais au plus (trois heures), puis abandon.</td></tr>
-      <tr><td>PDF de plus de 2 Mo</td><td>Rien n'est envoyé ; le motif est journalisé (note de l'envoi et journal de l'état des lieux).</td></tr>
+      <tr><td>PDF plus lourd que la limite (2 Mo par défaut)</td><td>Rien n'est envoyé ; le motif et la taille du PDF sont journalisés (ligne de l'envoi et journal de l'état des lieux). Un administrateur peut relancer l'envoi après réglage (voir « Suivi et renvoi »).</td></tr>
     </tbody>
   </table></div>
   <p class="note">L'identifiant du message est dérivé de l'état des lieux : un rejeu (reprise après panne, relance) ne crée jamais de doublon chez Quittancio, qui répond « deja ».</p>
@@ -104,13 +104,34 @@ POST {base}/documents
     <li><b>Adresse de liaison</b> : la base, par exemple <code>https://quittancio.fr/api/liaison</code> (en https).</li>
     <li><b>Secret partagé</b> : 32 caractères au moins (<code>openssl rand -hex 32</code>), la même valeur que <code>CONSTATIO_WEBHOOK_SECRET</code> chez Quittancio. Chiffré en base, jamais réaffiché.</li>
   </ul>
-  <p class="note">Si l'une des deux clés manque, rien ne part et la file attend sans consommer d'essai. En mode test, ou pour un compte de recette, rien ne part non plus.</p>
+  <p class="note">Si l'une des deux clés manque, rien ne part et la file attend sans consommer d'essai, en mode test comme en mode réel.</p>
+</section>
+
+<section>
+  <h2>Mode test : un contrôle de bout en bout</h2>
+  <p>En mode test, ou pour un compte de recette, le message part quand même, avec <code>"test": true</code>. Quittancio contrôle la signature et la forme du message, ne range rien et répond <code>ignore</code>. L'envoi est alors clos avec le résultat « ignore » et la mention « essai ». C'est le moyen de vérifier l'adresse, le secret et le chemin complet avant de passer en mode réel.</p>
+  <p class="note">Le message d'essai est identique au vrai, document compris : n'utilisez le mode test qu'avec des états des lieux d'essai. Une fois le mode test coupé, un essai ne repart pas tout seul.</p>
+</section>
+
+<section>
+  <h2>Titulaire de plusieurs comptes</h2>
+  <p>Si la même personne est titulaire de plusieurs comptes Constatio, la carte « Relier à Quittancio » lui propose une liste « Compte à relier ». Chaque compte se relie séparément, avec son propre code, et se délie séparément. Sans choix, rien n'est tenté : on ne devine pas quel compte relier. Avec un seul compte, rien ne change.</p>
+</section>
+
+<section>
+  <h2>Suivi et renvoi (administration)</h2>
+  <p>La carte « Liaison Quittancio » de l'administration affiche le nombre d'envois par issue : reçus, déjà reçus, refusés, essais, inconnus (Quittancio ne rattache pas encore l'envoi à un compte relié), abandonnés, en attente, PDF trop lourds. Ce sont des nombres : aucune adresse, aucun nom, aucun contenu d'état des lieux.</p>
+  <ul>
+    <li><b>Taille maximale du PDF</b> : 2 Mo par défaut, la limite de Quittancio. Le super administrateur peut la régler entre 1 et 20 Mo. Ne la relevez que si Quittancio a relevé la sienne : sinon il refusera le document.</li>
+    <li><b>Envois arrêtés</b> : chaque envoi abandonné (PDF trop lourd, secret erroné, format refusé…) est listé avec son motif et la taille du PDF, et peut être relancé d'un clic après réglage. Le message garde son identifiant : Quittancio ne reçoit jamais deux fois le même document. Un envoi arrêté parce que le titulaire a délié son compte ne se relance pas.</li>
+  </ul>
 </section>
 
 <section>
   <h2>Mise en service (par le propriétaire)</h2>
-  <div class="scroll"><pre># 1. Base : appliquer la migration (éditeur SQL du projet) : docs/deploiement/mise-a-jour-base-25.sql
-# 2. Fonctions
+  <div class="scroll"><pre># 1. Base : appliquer les migrations (éditeur SQL du projet), dans l'ordre :
+#      docs/deploiement/mise-a-jour-base-25.sql   puis   docs/deploiement/mise-a-jour-base-26.sql
+# 2. Fonctions (à redéployer après la mise à jour 26)
 supabase functions deploy quittancio --no-verify-jwt
 supabase functions deploy quittancio-relier
 # 3. Saisir les deux clés dans l'administration, puis relier un compte de recette avec un code Quittancio
@@ -126,6 +147,7 @@ supabase functions deploy quittancio-relier
       <tr><td><code>supabase/functions/quittancio-relier</code></td><td>Relier le compte (session du titulaire, e-mail vérifié).</td></tr>
       <tr><td><code>supabase/functions/quittancio</code></td><td>Vider la file des envois.</td></tr>
       <tr><td><code>supabase/migrations/20261130000025_quittancio.sql</code></td><td>Clés, liaison, file, journal d'audit, déclencheur à la signature, tâche planifiée.</td></tr>
+      <tr><td><code>supabase/migrations/20261130000026_quittancio_suivi.sql</code></td><td>Motif, taille et essai sur chaque envoi ; limite de taille réglable ; choix du compte ; compteurs du suivi ; renvoi manuel.</td></tr>
       <tr><td><code>src/components/Quittancio.tsx</code></td><td>« Relier à Quittancio » dans Mon compte.</td></tr>
       <tr><td><code>supabase/tests/02_quittancio.sql</code></td><td>Tests des règles d'accès et du cycle de vie.</td></tr>
     </tbody>
