@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { delier, lireLiaison, normaliserCode, relier, type Liaison, type ResultatLiaison } from '../lib/quittancio';
-import { Alerte, Bouton, Carte, Champ } from './ui';
+import { comptesTitulaire, delier, lireLiaison, normaliserCode, relier, type CompteTitulaire, type Liaison, type ResultatLiaison } from '../lib/quittancio';
+import { Alerte, Bouton, Carte, Champ, Liste } from './ui';
 
 /** « Relier à Quittancio » : réservé au titulaire du compte (voir Compte.tsx). */
 export function Quittancio({ organisationId }: { organisationId: string }) {
@@ -12,22 +12,33 @@ export function Quittancio({ organisationId }: { organisationId: string }) {
   // Tant que la base n'a pas reçu la mise à jour de la liaison (table absente), la carte n'apparaît pas : le module est inerte.
   const [indisponible, setIndisponible] = useState(false);
 
-  const charger = async () => {
-    try { setLiaison(await lireLiaison(organisationId)); } catch { setLiaison(null); setIndisponible(true); }
+  // Titulaire de plusieurs comptes : il choisit lequel relier. Avec un seul compte, rien ne change.
+  const [comptes, setComptes] = useState<CompteTitulaire[]>([]);
+  const [choisi, setChoisi] = useState(organisationId);
+  const plusieurs = comptes.length > 1;
+
+  const charger = async (compte = choisi) => {
+    try { setLiaison(await lireLiaison(compte)); } catch { setLiaison(null); setIndisponible(true); }
+    const liste = await comptesTitulaire();
+    if (liste) setComptes(liste);
   };
-  useEffect(() => { void charger(); }, [organisationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setChoisi(organisationId); void charger(organisationId); }, [organisationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  function changer(compte: string) {
+    setChoisi(compte); setRetour(null); setConfirmer(false); setCode(''); setLiaison(undefined);
+    void charger(compte);
+  }
 
   async function envoyer(e: FormEvent) {
     e.preventDefault();
     if (!normaliserCode(code)) return setRetour({ ton: 'erreur', texte: 'Le code se compose de dix caractères, par exemple K3M9Z-BXD4T.' });
     setOccupe(true); setRetour(null);
-    const r = await relier(code);
+    const r = await relier(code, plusieurs ? choisi : undefined);
     setOccupe(false); setRetour(r);
     if (r.ton === 'succes') { setCode(''); await charger(); }
   }
   async function retirer() {
     setOccupe(true);
-    const r = await delier();
+    const r = await delier(plusieurs ? choisi : undefined);
     setOccupe(false); setConfirmer(false); setRetour(r);
     await charger();
   }
@@ -37,6 +48,12 @@ export function Quittancio({ organisationId }: { organisationId: string }) {
     <Carte>
       <h2 className="text-lg font-bold">Quittancio</h2>
       <p className="max-w-[65ch] text-sm text-discret">Quittancio est le logiciel de gestion locative (quittances, loyers). Une fois relié, chaque état des lieux signé y est déposé tout seul, dans les documents de la bonne location. Seuls l’adresse du logement, le nom des locataires et le PDF signé sont transmis.</p>
+      {plusieurs && (
+        <Liste id="quittancio-compte" libelle="Compte à relier" value={choisi} onChange={(e) => changer(e.target.value)} data-testid="quittancio-compte">
+          {comptes.map((c) => <option key={c.organisation_id} value={c.organisation_id}>{c.nom}{c.relie_a ? ` · relié à ${c.relie_a}` : ''}</option>)}
+        </Liste>
+      )}
+      {plusieurs && <p className="-mt-2 text-sm text-discret">Vous êtes titulaire de plusieurs comptes Constatio. Chacun se relie séparément, avec son propre code.</p>}
       {retour && <Alerte ton={retour.ton}>{retour.texte}</Alerte>}
       {liaison === undefined ? <p className="text-discret">Chargement…</p> : liaison ? (
         <div className="flex flex-col gap-3" data-testid="quittancio-relie">

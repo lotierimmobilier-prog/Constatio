@@ -65,7 +65,7 @@ test('présentation : logo du compte professionnel et filigrane sur les photos, 
 
   // Un état des lieux avec une photo.
   await page.goto('/app/edl/nouveau');
-  await page.getByText('Garage / parking', { exact: true }).click();
+  await page.locator('label').filter({ hasText: /^Garage \/ parking$/ }).click();
   await page.getByLabel('Adresse', { exact: true }).fill('5 rue du Logo');
   await page.getByLabel('Code postal').fill('34500');
   await page.getByLabel('Ville').fill('Béziers');
@@ -84,7 +84,10 @@ test('présentation : logo du compte professionnel et filigrane sur les photos, 
   await expect(sol.getByTestId('nb-photos')).toHaveText('1 photo');
   await expect(page.getByTestId('envoi')).toHaveCount(0, { timeout: 20_000 });
   const edl = page.url().match(/edl\/([0-9a-f-]{36})/)![1];
-  sql(`update public.edl_parties set adresse = '1 rue des Tests, 34500 Béziers' where edl_id = '${edl}' and role = 'bailleur';
+  // Compte professionnel : la société est le mandataire, le bailleur (le propriétaire) reste à saisir.
+  expect(sql(`select string_agg(role || ':' || nom, ' | ' order by ordre) from public.edl_parties where edl_id = '${edl}'`)).toBe('bailleur: | mandataire_bailleur:ZZREC Cabinet Vidal');
+  sql(`update public.edl_parties set prenom = 'Paul', nom = 'ZZREC Durand', adresse = '1 rue des Tests, 34500 Béziers' where edl_id = '${edl}' and role = 'bailleur';
+       update public.edl_parties set adresse = '40 rue Française, 34500 Béziers', siret = '73282932000074', carte_pro_numero = 'CPI 3402 2018 000 030 123', carte_pro_cci = 'Hérault' where edl_id = '${edl}' and role = 'mandataire_bailleur';
        update public.edl_elements set etat = 'bon' where edl_id = '${edl}';
        insert into public.edl_parties (edl_id, role, prenom, nom) values ('${edl}', 'locataire', 'Hugo', 'ZZREC Marty');
        insert into public.edl_cles (edl_id, nature, nombre, destination) values ('${edl}', 'cle', 1, 'Porte du garage');
@@ -112,5 +115,8 @@ test('présentation : logo du compte professionnel et filigrane sur les photos, 
   if (captures) writeFileSync(`${captures}/presentation.pdf`, execFileSync('cat', [definitif]));
   expect(texte(definitif)).toMatch(/Cabinet ZZREC · \d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
   expect(texte(definitif)).toContain('ZZREC Cabinet Vidal');
+  // Mandataire professionnel : SIRET, carte professionnelle et CCI de délivrance figurent sur le document ; le bailleur est le propriétaire.
+  for (const attendu of ['SIRET 732 829 320', '00074 · Carte professionnelle n° CPI 3402 2018 000 030 123, délivrée par la CCI de Hérault', 'Mandataire du bailleur', 'BAILLEUR Paul ZZREC Durand, représenté(e) par ZZREC Cabinet Vidal'])
+    expect(texte(definitif), attendu).toContain(attendu);
   expect(images(definitif), 'deux photos (l’élément et le trousseau), le logo, et sur chaque photo l’image de filigrane avec sa transparence').toBe(7);
 });

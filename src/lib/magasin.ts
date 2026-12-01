@@ -54,6 +54,7 @@ export class Magasin {
   private ecouteurs = new Set<() => void>();
   private envoiEnCours: Promise<void> | null = null;
   private tires = new Map<string, number>();
+  private lectures = new Map<string, Promise<'a_jour' | 'identique' | 'local' | 'absent'>>();
   private etat: EtatSync = { enAttente: 0, rejets: [] };
   /** Avance à chaque écriture locale : sert à écarter une lecture du serveur devenue périmée. */
   private generation = 0;
@@ -212,7 +213,43 @@ export class Magasin {
    * Met la copie locale d'un état des lieux à jour. Sans effet s'il reste des
    * écritures à envoyer (la copie locale fait foi) ou s'il n'y a pas de réseau.
    */
-  async tirerEdl(edlId: string, force = false): Promise<'a_jour' | 'local' | 'absent'> {
+  /** Vrai si cet état des lieux vient d'être lu sur le serveur : inutile d'y retourner tout de suite. */
+  estFrais(edlId: string): boolean {
+    return Date.now() - (this.tires.get(edlId) ?? 0) < FRAICHEUR_MS;
+  }
+
+  /** Ce que le serveur vient de rendre est-il déjà, à l'identique, sur l'appareil ? */
+  private async identique(edlId: string, contenu: ContenuEdl): Promise<boolean> {
+    const db = await this.db;
+    for (const t of TABLES) {
+      const recues = contenu[t] as Ligne[];
+      const locales: Ligne[] = t === 'edl' || t === 'logements'
+        ? (await Promise.all(recues.map((l) => db.get(t, String(l.id))))).filter(Boolean)
+        : await db.getAllFromIndex(t, 'edl_id', edlId);
+      if (locales.length !== recues.length) return false;
+      const parId = new Map(locales.map((l) => [l.id, l]));
+      for (const r of recues) {
+        const l = parId.get(r.id);
+        if (!l) return false;
+        for (const k of Object.keys(r)) if (JSON.stringify(r[k] ?? null) !== JSON.stringify(l[k] ?? null)) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Rend « identique » quand le serveur n'apporte rien de neuf : l'écran n'a alors pas à se redessiner.
+   */
+  async tirerEdl(edlId: string, force = false): Promise<'a_jour' | 'identique' | 'local' | 'absent'> {
+    // Deux écrans qui demandent le même état des lieux au même instant (l'en-tête et la page) partagent
+    // UNE lecture et son résultat : sinon le second la trouverait « identique » et ne se rafraîchirait pas.
+    const enVol = this.lectures.get(edlId);
+    if (enVol) return enVol;
+    const lecture = this.tirerEdlUneFois(edlId, force).finally(() => this.lectures.delete(edlId));
+    this.lectures.set(edlId, lecture);
+    return lecture;
+  }
+  private async tirerEdlUneFois(edlId: string, force: boolean): Promise<'a_jour' | 'identique' | 'local' | 'absent'> {
     if (await this.compter()) await this.synchroniser();
     if (await this.compter()) return 'local';
     if (!force && Date.now() - (this.tires.get(edlId) ?? 0) < FRAICHEUR_MS) return 'a_jour';
@@ -227,6 +264,10 @@ export class Magasin {
     // Une saisie a eu lieu pendant la lecture : ce que le serveur a répondu est déjà
     // en retard sur l'appareil. On ne l'applique pas, sous peine d'effacer cette saisie.
     if (generation !== this.generation || (await this.compter())) return 'local';
+    if (contenu !== null && (await this.identique(edlId, contenu))) {
+      this.tires.set(edlId, Date.now());
+      return 'identique';
+    }
     const db = await this.db;
     const tx = db.transaction([...TABLES], 'readwrite');
     for (const t of TABLES_ENFANTS) await this.viderIndex(tx.objectStore(t).index('edl_id'), edlId);

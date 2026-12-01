@@ -18,6 +18,8 @@ export interface Photo {
   piece_id: string | null;
   element_id: string | null;
   compteur_type: string | null;
+  /** D'où vient « pris_le » : prise sur place, date lue dans le fichier, ou date d'import. Absent : photo antérieure à cette règle. */
+  date_source?: 'prise' | 'exif' | 'import' | null;
   /** Photo rattachée aux clés remises (le trousseau). */
   objet?: 'cles' | null;
   storage_path: string;
@@ -49,15 +51,15 @@ export async function empreinte(contenu: Blob): Promise<string> {
 }
 
 /** Réduit l'image en JPEG. L'orientation de l'appareil est appliquée ; les métadonnées d'origine ne sont pas reprises. */
-export async function compresser(fichier: Blob): Promise<{ contenu: Blob; largeur: number; hauteur: number }> {
+export async function compresser(fichier: Blob, coteMax = COTE_MAX, qualite = QUALITE): Promise<{ contenu: Blob; largeur: number; hauteur: number }> {
   const image = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
-  const { largeur, hauteur } = dimensionsCibles(image.width, image.height);
+  const { largeur, hauteur } = dimensionsCibles(image.width, image.height, coteMax);
   const toile = document.createElement('canvas');
   toile.width = largeur;
   toile.height = hauteur;
   toile.getContext('2d')!.drawImage(image, 0, 0, largeur, hauteur);
   image.close();
-  const contenu = await new Promise<Blob | null>((ok) => toile.toBlob(ok, 'image/jpeg', QUALITE));
+  const contenu = await new Promise<Blob | null>((ok) => toile.toBlob(ok, 'image/jpeg', qualite));
   if (!contenu) throw new Error('compression impossible');
   return { contenu, largeur, hauteur };
 }
@@ -75,8 +77,12 @@ export function position(delaiMs = 4000): Promise<{ latitude: number; longitude:
   });
 }
 
-/** Ajoute des photos à un élément, à un compteur, ou à l'état des lieux entier. Rend celles qui ont été ajoutées. */
-export async function ajouterPhotos(edl: { id: string; organisation_id: string }, cible: Cible, fichiers: File[], quoi: string): Promise<{ ajoutees: Photo[]; illisibles: number }> {
+import { dateDePhoto, dateExif } from './photo-date';
+export { dateDePhoto, dateExif };
+
+/** Ajoute des photos à un élément, à un compteur, ou à l'état des lieux entier. Rend celles qui ont été ajoutées.
+ *  `surPlace` : les images viennent d'être prises par l'appareil photo de l'application (mode rafale). */
+export async function ajouterPhotos(edl: { id: string; organisation_id: string }, cible: Cible, fichiers: File[], quoi: string, o: { surPlace?: boolean } = {}): Promise<{ ajoutees: Photo[]; illisibles: number }> {
   const ou = await position();
   const ajoutees: Photo[] = [];
   let illisibles = 0;
@@ -88,13 +94,17 @@ export async function ajouterPhotos(edl: { id: string; organisation_id: string }
       illisibles++; // pas une image, ou un format que le navigateur ne sait pas lire
       continue;
     }
+    // La date se lit dans le fichier d'origine : la réduction ne garde pas les métadonnées.
+    let exif: Date | null = null;
+    try { exif = dateExif(new Uint8Array(await fichier.slice(0, 262_144).arrayBuffer())); } catch { exif = null; }
+    const date = dateDePhoto(exif, { surPlace: o.surPlace === true, modifieLe: fichier.lastModified || undefined });
     const id = crypto.randomUUID();
     const photo: Photo = {
       id, edl_id: edl.id, piece_id: null, element_id: null, compteur_type: null, objet: null, ...cible,
       storage_path: `${edl.organisation_id}/${edl.id}/photos/${id}.jpg`,
       nom: fichier.name || 'photo.jpg', mime: 'image/jpeg', taille: reduite.contenu.size,
       largeur: reduite.largeur, hauteur: reduite.hauteur, sha256: await empreinte(reduite.contenu),
-      pris_le: new Date().toISOString(), latitude: ou?.latitude ?? null, longitude: ou?.longitude ?? null, precision_m: ou?.precision_m ?? null,
+      ...date, latitude: ou?.latitude ?? null, longitude: ou?.longitude ?? null, precision_m: ou?.precision_m ?? null,
       legende: null,
     };
     // Le fichier d'abord, la ligne ensuite : la file les enverra dans cet ordre.
@@ -132,3 +142,49 @@ export const heurePhoto = (p: Pick<Photo, 'pris_le'>) =>
   new Date(p.pris_le).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const lieuPhoto = (p: Pick<Photo, 'latitude' | 'longitude' | 'precision_m'>) =>
   p.latitude === null || p.longitude === null ? null : `${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}${p.precision_m ? ` (± ${p.precision_m} m)` : ''}`;
+
+// ── Copies allégées pour le document ─────────────────────────────────────────
+/** Dans le document, une photo tient sur une demi-page au plus : 900 px suffisent (environ 70 Ko au lieu de 350). */
+export const COTE_DOCUMENT = 900;
+export const QUALITE_DOCUMENT = 0.6;
+export const cheminDocument = (organisationId: string, edlId: string, photoId: string) => `${organisationId}/${edlId}/doc/${photoId}.jpg`;
+/** Les photos qui n'ont pas encore leur copie allégée. */
+export const sansCopie = <T extends { id: string }>(photos: T[], deposees: string[]): T[] => {
+  const faites = new Set(deposees.map((n) => n.replace(/\.jpg$/, '')));
+  return photos.filter((p) => !faites.has(p.id));
+};
+
+/**
+ * Dépose, pour chaque photo, la copie allégée que portera le document. Les originaux ne bougent pas.
+ * Sans elles, un état des lieux très illustré (200 photos) dépasse la mémoire du serveur et ne se génère pas.
+ * Une copie qui échoue n'arrête rien : le serveur prend alors l'original de cette photo.
+ */
+export async function preparerPhotosDocument(edl: { id: string; organisation_id: string }, progres?: (faites: number, total: number) => void): Promise<void> {
+  const photos = await local.lister<Photo>('edl_photos', 'edl_id', edl.id);
+  if (!photos.length) return;
+  const dossier = `${edl.organisation_id}/${edl.id}/doc`;
+  const deposees: string[] = [];
+  for (let debut = 0; ; debut += 1000) {
+    const { data, error } = await supabase.storage.from('edl').list(dossier, { limit: 1000, offset: debut });
+    if (error || !data?.length) break;
+    deposees.push(...data.map((f) => f.name));
+    if (data.length < 1000) break;
+  }
+  const aFaire = sansCopie(photos, deposees);
+  let faites = photos.length - aFaire.length;
+  progres?.(faites, photos.length);
+  const file = [...aFaire];
+  const ouvrier = async () => {
+    for (let p = file.shift(); p; p = file.shift()) {
+      try {
+        const original = (await local.lireFichier(p.id)) ?? (await supabase.storage.from('edl').download(p.storage_path)).data;
+        if (original) {
+          const { contenu } = await compresser(original, COTE_DOCUMENT, QUALITE_DOCUMENT);
+          await supabase.storage.from('edl').upload(cheminDocument(edl.organisation_id, edl.id, p.id), contenu, { contentType: 'image/jpeg' });
+        }
+      } catch { /* cette photo figurera dans le document avec son original */ }
+      progres?.(++faites, photos.length);
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, ouvrier));
+}

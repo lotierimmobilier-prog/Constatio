@@ -23,6 +23,7 @@ export const MOTIFS: Record<string, string> = {
   electronique_en_cours: 'Une signature électronique est en cours pour ce document : on ne peut plus signer à la main.',
   non_payee: 'La signature électronique de cet état des lieux n’est pas réglée.',
   deja_envoyee: 'La demande a déjà été envoyée aux signataires.',
+  date_future: 'Cet état des lieux est daté dans le futur : il ne peut pas être signé avant ce jour. Rouvrez-le pour corriger sa date, ou attendez.',
 };
 export const messageSignature = (r: ReponseSignature) =>
   r.statut === 'reseau' ? 'Pas de réseau : la signature a besoin d’une connexion. Rien n’est perdu, réessayez dans un instant.' : MOTIFS[r.motif ?? ''] ?? 'La signature n’a pas pu être enregistrée. Réessayez dans un instant.';

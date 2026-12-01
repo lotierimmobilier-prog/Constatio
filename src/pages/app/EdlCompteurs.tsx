@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EnteteEdl, useVerrou } from '../../components/EnteteEdl';
 import { Photos } from '../../components/Photos';
-import { Alerte, Carte, Champ, classesBouton } from '../../components/ui';
+import { Carte, Champ, classesBouton } from '../../components/ui';
 import { chargerEdl } from '../../lib/edl';
 import type { Photo } from '../../lib/photos';
-import { CHAUFFAGE, COMPTEURS, EAU, type TypeCompteur } from '../../lib/controles';
-import { lireIndex } from '../../lib/edl';
+import { ABSENCE_COMPTEUR, CHAUFFAGE, COMPTEURS, EAU, type TypeCompteur } from '../../lib/controles';
+import { alerteNumero, champsCompteur } from '../../lib/compteurs';
 import { local } from '../../lib/local';
 
 interface Ligne {
@@ -20,13 +20,7 @@ interface Ligne {
   emplacement: string;
 }
 const vide = (): Ligne => ({ absent: false, collectif: false, verifie: false, numero: '', double_tarif: false, index_1: '', index_2: '', emplacement: '' });
-const ABSENCE: Record<TypeCompteur, string> = {
-  electricite: 'Pas de compteur individuel',
-  eau_froide: 'Pas de compteur individuel',
-  eau_chaude: 'Pas de compteur d’eau chaude (ballon ou chaudière individuels, ou collectif sans comptage)',
-  gaz: 'Pas de gaz dans le logement',
-  chauffage: 'Chauffage individuel : rien à relever ici',
-};
+const ABSENCE = ABSENCE_COMPTEUR;
 /** Les quatre énergies du décret, puis le chauffage collectif, facultatif. */
 const CARTES = [...COMPTEURS, CHAUFFAGE];
 const fr = (n: number | null) => (n === null ? '' : String(n).replace('.', ','));
@@ -38,39 +32,46 @@ export function EdlCompteurs() {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [organisationId, setOrganisationId] = useState('');
   const [etat, setEtat] = useState<Partial<Record<TypeCompteur, 'ok' | 'saisie'>>>({});
+  // Une erreur par champ : le reste du compteur s'enregistre quand même.
+  const [erreurs, setErreurs] = useState<Partial<Record<TypeCompteur, { index_1?: string; index_2?: string }>>>({});
+  // La dernière saisie connue, lue au moment d'enregistrer : deux champs quittés coup sur coup ne s'écrasent pas.
+  const courantes = useRef<Record<TypeCompteur, Ligne> | null>(null);
 
+  const touche = useRef(false);
   useEffect(() => {
-    void (async () => {
-      const fiche = await chargerEdl(id);
+    const lire = async () => {
+      // Le serveur apporte du neuf : on relit, sauf si une saisie a déjà commencé ici (elle ne doit pas être écrasée).
+      const fiche = await chargerEdl(id, () => { if (!touche.current) void lire(); });
       setOrganisationId(fiche?.edl.organisation_id ?? '');
       setPhotos((await local.lister<Photo>('edl_photos', 'edl_id', id)).filter((p) => p.compteur_type));
       const data = await local.lister<{ type: TypeCompteur; absent: boolean; collectif?: boolean; verifie?: boolean; numero: string | null; double_tarif: boolean; index_1: number | null; index_2: number | null; emplacement: string | null }>('edl_compteurs', 'edl_id', id);
       const depart = Object.fromEntries(CARTES.map((c) => [c.type, vide()])) as Record<TypeCompteur, Ligne>;
       for (const c of data)
         depart[c.type] = { absent: c.absent, collectif: !!c.collectif, verifie: !!c.verifie, numero: c.numero ?? '', double_tarif: c.double_tarif, index_1: fr(c.index_1), index_2: fr(c.index_2), emplacement: c.emplacement ?? '' };
+      courantes.current = depart;
       setLignes(depart);
-    })();
+    };
+    void lire();
   }, [id]);
 
   if (!lignes) return <p className="text-center text-discret">Chargement…</p>;
 
-  /** Enregistre un compteur entier : une seule ligne par énergie, créée au premier passage. */
-  async function enregistrer(type: TypeCompteur, l: Ligne) {
-    const i1 = l.absent ? null : lireIndex(l.index_1);
-    const i2 = l.absent || !l.double_tarif ? null : lireIndex(l.index_2);
-    if (Number.isNaN(i1) || Number.isNaN(i2)) return setEtat((s) => ({ ...s, [type]: 'saisie' }));
-    await local.poser(
-      'edl_compteurs',
-      { edl_id: id, type },
-      { absent: l.absent, collectif: !l.absent && l.collectif, verifie: !l.absent && !l.collectif && l.verifie, numero: l.absent ? null : l.numero.trim() || null, double_tarif: !l.absent && l.double_tarif, index_1: i1, index_2: i2, emplacement: l.emplacement.trim() || null },
-      `Compteur ${CARTES.find((c) => c.type === type)!.libelle.toLowerCase()}`,
-    );
-    setEtat((s) => ({ ...s, [type]: 'ok' }));
+  /** Enregistre ce qui est valide ; un champ illisible garde son message et sa dernière valeur enregistrée. */
+  async function enregistrer(type: TypeCompteur) {
+    const l = courantes.current?.[type];
+    if (!l) return;
+    const { champs, erreurs: e } = champsCompteur(l);
+    setErreurs((x) => ({ ...x, [type]: e }));
+    await local.poser('edl_compteurs', { edl_id: id, type }, champs, `Compteur ${CARTES.find((c) => c.type === type)!.libelle.toLowerCase()}`);
+    setEtat((x) => ({ ...x, [type]: Object.keys(e).length ? 'saisie' : 'ok' }));
   }
   const changer = (type: TypeCompteur, champs: Partial<Ligne>, sauver = false) => {
-    const suivant = { ...lignes![type], ...champs };
-    setLignes({ ...lignes!, [type]: suivant });
-    if (sauver) void enregistrer(type, suivant);
+    touche.current = true;
+    const base = courantes.current ?? lignes!;
+    const suivantes = { ...base, [type]: { ...base[type], ...champs } };
+    courantes.current = suivantes;
+    setLignes(suivantes);
+    if (sauver) void enregistrer(type);
   };
 
   return (
@@ -113,11 +114,11 @@ export function EdlCompteurs() {
                     </label>
                   )}
                   <div className={l.double_tarif ? 'grid grid-cols-2 gap-3' : ''}>
-                    <Champ id={`i1-${k}`} libelle={l.double_tarif ? `Heures pleines (${c.unite})` : k === 'chauffage' ? 'Relevé du compteur de chaleur ou des répartiteurs' : `Index (${c.unite})`} inputMode="decimal" className="font-mono" value={l.index_1}
-                      onChange={(e) => changer(k, { index_1: e.target.value })} onBlur={() => enregistrer(k, l)} />
+                    <Champ id={`i1-${k}`} libelle={l.double_tarif ? `Heures pleines (${c.unite})` : k === 'chauffage' ? 'Relevé du compteur de chaleur ou des répartiteurs' : `Index (${c.unite})`} inputMode="decimal" className="font-mono" value={l.index_1} erreur={erreurs[k]?.index_1}
+                      onChange={(e) => changer(k, { index_1: e.target.value })} onBlur={() => enregistrer(k)} />
                     {l.double_tarif && (
-                      <Champ id={`i2-${k}`} libelle={`Heures creuses (${c.unite})`} inputMode="decimal" value={l.index_2}
-                        onChange={(e) => changer(k, { index_2: e.target.value })} onBlur={() => enregistrer(k, l)} />
+                      <Champ id={`i2-${k}`} libelle={`Heures creuses (${c.unite})`} inputMode="decimal" value={l.index_2} erreur={erreurs[k]?.index_2}
+                        onChange={(e) => changer(k, { index_2: e.target.value })} onBlur={() => enregistrer(k)} />
                     )}
                   </div>
                   {EAU.includes(k) && !l.collectif && (
@@ -126,18 +127,21 @@ export function EdlCompteurs() {
                       <span><span className="font-semibold">Compteur vérifié</span><span className="block text-discret">J’ai fait couler l’eau et ce compteur tourne : c’est bien celui du logement.</span></span>
                     </label>
                   )}
-                  <Champ id={`num-${k}`} libelle="Numéro du compteur" value={l.numero} onChange={(e) => changer(k, { numero: e.target.value })} onBlur={() => enregistrer(k, l)}
-                    aide={k === 'electricite' ? 'Ou le point de livraison (PDL, 14 chiffres).' : k === 'gaz' ? 'Ou le point de comptage (PCE).' : undefined} />
+                  <Champ id={`num-${k}`} libelle="Numéro du compteur" value={l.numero} onChange={(e) => changer(k, { numero: e.target.value })} onBlur={() => enregistrer(k)}
+                    aide={k === 'electricite' ? 'Ou le point de livraison (PDL, 14 chiffres).' : k === 'gaz' ? 'Ou le point de comptage et d’estimation (PCE, 14 chiffres).' : undefined} />
+                  {alerteNumero(k, l.numero) && (
+                    <p className={`-mt-1 text-sm ${alerteNumero(k, l.numero)!.ton === 'alerte' ? 'font-semibold text-usage' : 'text-neuf'}`} data-testid={`numero-${k}`}>{alerteNumero(k, l.numero)!.texte}</p>
+                  )}
                   <div className="flex flex-col gap-1">
                     <span className="text-sm font-semibold">Photo du compteur</span>
                     <Photos edl={{ id, organisation_id: organisationId }} cible={{ compteur_type: k }} photos={photos.filter((p) => p.compteur_type === k)} quoi={`compteur ${c.libelle.toLowerCase()}`} verrouille={verrouille}
                       onChange={(suite) => setPhotos((toutes) => [...toutes.filter((p) => p.compteur_type !== k), ...suite])} />
                   </div>
-                  <Champ id={`emp-${k}`} libelle="Emplacement" value={l.emplacement} onChange={(e) => changer(k, { emplacement: e.target.value })} onBlur={() => enregistrer(k, l)} placeholder="Palier, placard de l’entrée…" />
+                  <Champ id={`emp-${k}`} libelle="Emplacement" value={l.emplacement} onChange={(e) => changer(k, { emplacement: e.target.value })} onBlur={() => enregistrer(k)} placeholder="Palier, placard de l’entrée…" />
                 </>
               )}
             </fieldset>
-            {etat[k] === 'saisie' && <Alerte>L’index doit être un nombre, par exemple 18432 ou 214,5.</Alerte>}
+            {etat[k] === 'saisie' && <p className="text-sm text-discret" data-testid={`partiel-${k}`}>Le reste de ce compteur est enregistré. Corrigez le champ signalé pour enregistrer son index.</p>}
           </Carte>
         );
       })}

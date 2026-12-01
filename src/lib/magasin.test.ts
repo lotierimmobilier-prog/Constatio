@@ -86,6 +86,30 @@ describe('hors connexion', () => {
     expect((await m.lister<Ligne>('edl_pieces', 'edl_id', 'e1')).map((p) => p.id)).toEqual(['p2']);
   });
 
+  it('dit « identique » quand le serveur n’apporte rien de neuf : l’écran n’a pas à se redessiner', async () => {
+    serveur.contenu = { ...vide(), edl: [{ id: 'e1', organisation_id: 'o1', statut: 'brouillon' }], edl_pieces: [piece('p1')], edl_elements: [element('x1', 'p1')] };
+    expect(m.estFrais('e1')).toBe(false);
+    expect(await m.tirerEdl('e1')).toBe('a_jour');
+    expect(m.estFrais('e1')).toBe(true); // lu à l'instant : inutile d'y retourner
+    expect(await m.tirerEdl('e1', true)).toBe('identique');
+    // Un changement fait ailleurs (document généré depuis un autre appareil) est bien vu.
+    serveur.contenu = { ...serveur.contenu, edl: [{ id: 'e1', organisation_id: 'o1', statut: 'termine' }] };
+    expect(await m.tirerEdl('e1', true)).toBe('a_jour');
+    expect((await m.lire<Ligne>('edl', 'e1'))?.statut).toBe('termine');
+    // Un élément de plus côté serveur aussi.
+    serveur.contenu = { ...serveur.contenu, edl_elements: [element('x1', 'p1'), element('x2', 'p1')] };
+    expect(await m.tirerEdl('e1', true)).toBe('a_jour');
+  });
+
+  it('deux lectures simultanées du même état des lieux n’en font qu’une, et voient le même résultat', async () => {
+    serveur.contenu = { ...vide(), edl: [{ id: 'e1', organisation_id: 'o1' }], edl_pieces: [piece('p1')] };
+    let appels = 0;
+    const lire = serveur.tirerEdl.bind(serveur);
+    serveur.tirerEdl = async () => { appels++; return lire(); };
+    expect(await Promise.all([m.tirerEdl('e1'), m.tirerEdl('e1')])).toEqual(['a_jour', 'a_jour']);
+    expect(appels).toBe(1);
+  });
+
   it('un état des lieux supprimé ailleurs disparaît de l’appareil', async () => {
     await m.inserer('edl', { id: 'e1', organisation_id: 'o1' }, 'EDL');
     await m.inserer('edl_pieces', piece('p1'), 'Séjour');
