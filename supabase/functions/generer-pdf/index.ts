@@ -33,13 +33,14 @@ async function lire(client: SupabaseClient, id: string): Promise<LignesEdl | nul
   const edl = lu(await client.from('edl').select('*').eq('id', id).maybeSingle());
   if (!edl) return null;
   const fille = async (table: string, de = id) => lu(await client.from(table).select('*').eq('edl_id', de)) ?? [];
-  const [logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree] = await Promise.all([
+  const [logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree, inventaireEntree] = await Promise.all([
     client.from('logements').select('*').eq('id', edl.logement_id).single().then(lu),
     client.from('organisations').select('*').eq('id', edl.organisation_id).maybeSingle().then(lu),
     fille('edl_parties'), fille('edl_pieces'), fille('edl_elements'), fille('edl_compteurs'), fille('edl_cles'), fille('edl_inventaire'), fille('edl_photos'),
     edl.entree_id ? fille('edl_elements', edl.entree_id) : Promise.resolve([]),
+    edl.entree_id ? fille('edl_inventaire', edl.entree_id) : Promise.resolve([]),
   ]);
-  return { edl, logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree };
+  return { edl, logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree, inventaireEntree };
 }
 
 function aControler(l: LignesEdl): DonneesControle {
@@ -48,6 +49,7 @@ function aControler(l: LignesEdl): DonneesControle {
     meuble: !!l.logement.meuble || ['meuble', 'mobilite', 'etudiant'].includes(l.edl.bail_type),
     sansCompteurs: l.logement.type_bien === 'garage',
     entreeConnue: !!l.edl.entree_id || !!l.edl.date_edl_entree,
+    dateEdl: l.edl.date_edl ?? null, dateEntree: l.edl.date_edl_entree ?? null,
     parties: l.parties as DonneesControle['parties'], pieces: l.pieces as DonneesControle['pieces'], elements: l.elements as DonneesControle['elements'],
     compteurs: l.compteurs as DonneesControle['compteurs'], cles: l.cles as DonneesControle['cles'], inventaire: l.inventaire as DonneesControle['inventaire'], photos: l.photos as DonneesControle['photos'],
   };

@@ -58,7 +58,7 @@ describe('PDF de l’état des lieux', () => {
       '12 rue des Balances, 2e étage, 34500 Béziers', '28,4 m² habitables',          // logement
       'Bailleur', 'Mme Claire Vidal', 'Locataire', 'M. Hugo Marty',                  // parties
       'Mandataire du bailleur', 'LOTIER (représente Mme Claire Vidal)', 'représenté(e) par LOTIER', // mandataires
-      'HP 18432 · HC 9877 kWh', '214,5 m³', 'Pas de compteur individuel', 'Non relevé', // compteurs
+      'HP 18432 · HC 9877 kWh', '214,5 m³', 'Pas de gaz dans le logement', 'Non relevé', // compteurs
       'Porte d\'entrée du logement', 'Total remis : 4',                              // clés
       'Séjour', 'parquet stratifié', 'Bon état', 'Rayure de 10 cm', 'Hors service', 'Ne fonctionne pas.', // pièce par pièce
       'Plaques de cuisson', 'Logement repeint',                                      // inventaire, remarques

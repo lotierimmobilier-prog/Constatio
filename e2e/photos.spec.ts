@@ -23,7 +23,7 @@ test('photos : prise, preuve, hors connexion, autre appareil, retrait', async ({
   await page.getByLabel(/J’accepte/).check();
   await page.getByRole('button', { name: 'Créer mon compte' }).click();
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
-  await page.getByText('Garage / parking', { exact: true }).click();
+  await page.locator('label').filter({ hasText: /^Garage \/ parking$/ }).click();
   await page.getByLabel('Adresse', { exact: true }).fill('3 quai Vallière');
   await page.getByLabel('Code postal').fill('11100');
   await page.getByLabel('Ville').fill('Narbonne');

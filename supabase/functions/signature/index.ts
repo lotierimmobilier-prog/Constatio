@@ -103,6 +103,8 @@ async function poser(service: SupabaseClient, requete: Request, o: { edl: string
   if (r.error) {
     if (r.error.code === 'CS001') throw new Refus(409, 'deja_signe');
     if (r.error.code === 'CS002') throw new Refus(410, 'lien');
+    // État des lieux daté dans le futur : il ne se signe pas avant ce jour.
+    if (r.error.code === 'CS003') throw new Refus(409, 'date_future');
     if (r.error.code === 'P0001') throw new Refus(409, 'document');
     throw new Error(r.error.message);
   }
@@ -223,6 +225,9 @@ Deno.serve(async (requete) => {
 
       if (corps.action === 'electronique_envoyer') {
         if (suivi.demande_id) throw new Refus(409, 'deja_envoyee');
+        // Même règle que pour la signature à la main : pas de signature avant la date portée par le document.
+        const jourParis = (d: Date) => new Intl.DateTimeFormat('fr-CA', { timeZone: 'Europe/Paris' }).format(d);
+        if (jourParis(new Date(complet.date_edl)) > jourParis(new Date())) throw new Refus(409, 'date_future');
         const parties = (lu(await service.from('edl_parties').select('id, role, civilite, prenom, nom, email, doit_signer, ordre').eq('edl_id', edl.id).order('ordre')) ?? []).filter((p) => p.doit_signer);
         // Chaque signataire reçoit son lien par e-mail : il lui faut une adresse, et elles doivent être distinctes.
         const adresses = parties.map((p) => String(p.email ?? '').trim().toLowerCase());

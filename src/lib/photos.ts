@@ -18,6 +18,8 @@ export interface Photo {
   piece_id: string | null;
   element_id: string | null;
   compteur_type: string | null;
+  /** D'où vient « pris_le » : prise sur place, date lue dans le fichier, ou date d'import. Absent : photo antérieure à cette règle. */
+  date_source?: 'prise' | 'exif' | 'import' | null;
   /** Photo rattachée aux clés remises (le trousseau). */
   objet?: 'cles' | null;
   storage_path: string;
@@ -75,8 +77,12 @@ export function position(delaiMs = 4000): Promise<{ latitude: number; longitude:
   });
 }
 
-/** Ajoute des photos à un élément, à un compteur, ou à l'état des lieux entier. Rend celles qui ont été ajoutées. */
-export async function ajouterPhotos(edl: { id: string; organisation_id: string }, cible: Cible, fichiers: File[], quoi: string): Promise<{ ajoutees: Photo[]; illisibles: number }> {
+import { dateDePhoto, dateExif } from './photo-date';
+export { dateDePhoto, dateExif };
+
+/** Ajoute des photos à un élément, à un compteur, ou à l'état des lieux entier. Rend celles qui ont été ajoutées.
+ *  `surPlace` : les images viennent d'être prises par l'appareil photo de l'application (mode rafale). */
+export async function ajouterPhotos(edl: { id: string; organisation_id: string }, cible: Cible, fichiers: File[], quoi: string, o: { surPlace?: boolean } = {}): Promise<{ ajoutees: Photo[]; illisibles: number }> {
   const ou = await position();
   const ajoutees: Photo[] = [];
   let illisibles = 0;
@@ -88,13 +94,17 @@ export async function ajouterPhotos(edl: { id: string; organisation_id: string }
       illisibles++; // pas une image, ou un format que le navigateur ne sait pas lire
       continue;
     }
+    // La date se lit dans le fichier d'origine : la réduction ne garde pas les métadonnées.
+    let exif: Date | null = null;
+    try { exif = dateExif(new Uint8Array(await fichier.slice(0, 262_144).arrayBuffer())); } catch { exif = null; }
+    const date = dateDePhoto(exif, { surPlace: o.surPlace === true, modifieLe: fichier.lastModified || undefined });
     const id = crypto.randomUUID();
     const photo: Photo = {
       id, edl_id: edl.id, piece_id: null, element_id: null, compteur_type: null, objet: null, ...cible,
       storage_path: `${edl.organisation_id}/${edl.id}/photos/${id}.jpg`,
       nom: fichier.name || 'photo.jpg', mime: 'image/jpeg', taille: reduite.contenu.size,
       largeur: reduite.largeur, hauteur: reduite.hauteur, sha256: await empreinte(reduite.contenu),
-      pris_le: new Date().toISOString(), latitude: ou?.latitude ?? null, longitude: ou?.longitude ?? null, precision_m: ou?.precision_m ?? null,
+      ...date, latitude: ou?.latitude ?? null, longitude: ou?.longitude ?? null, precision_m: ou?.precision_m ?? null,
       legende: null,
     };
     // Le fichier d'abord, la ligne ensuite : la file les enverra dans cet ordre.
