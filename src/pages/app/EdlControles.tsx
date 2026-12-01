@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EnteteEdl, useVerrou } from '../../components/EnteteEdl';
 import { Alerte as Avis, classesBouton } from '../../components/ui';
-import type { Alerte } from '../../lib/controles';
+import { photosObligatoires, type Alerte, type PhotoObligatoire } from '../../lib/controles';
 import { chargerEdl, controlerEdl } from '../../lib/edl';
 import { ajouterPhotos } from '../../lib/photos';
 
@@ -13,8 +13,13 @@ export function EdlControles() {
   const [organisationId, setOrganisationId] = useState('');
   const [enCours, setEnCours] = useState<number | null>(null);
   const [refus, setRefus] = useState(false);
-  const controler = useCallback(async () => setAlertes((await controlerEdl(id))?.alertes ?? []), [id]);
-  useEffect(() => { void chargerEdl(id).then((fiche) => { setOrganisationId(fiche?.edl.organisation_id ?? ''); return controler(); }); }, [id, controler]);
+  const [photos, setPhotos] = useState<PhotoObligatoire[]>([]);
+  const controler = useCallback(async () => {
+    const r = await controlerEdl(id);
+    setPhotos(r ? photosObligatoires(r.donnees) : []);
+    setAlertes(r?.alertes ?? []);
+  }, [id]);
+  useEffect(() => { void chargerEdl(id, () => void controler()).then((fiche) => { setOrganisationId(fiche?.edl.organisation_id ?? ''); return controler(); }); }, [id, controler]);
 
   /** La photo demandée se prend ici même : elle est rangée au bon endroit, et la liste se met à jour. */
   async function prendre(a: Alerte, i: number, fichiers: FileList | null) {
@@ -45,6 +50,21 @@ export function EdlControles() {
   return (
     <>
       <EnteteEdl id={id} titre="Contrôles" intro="Ce qui manque pour que l’état des lieux soit complet au sens du décret du 30 mars 2016." verrouille={verrouille} />
+      {/* Annoncées dès le début : on ne découvre pas en fin de visite qu'il manque une photo. */}
+      {photos.length > 0 && (
+        <section className="rounded-2xl border border-trait bg-surface p-4" data-testid="photos-obligatoires">
+          <h2 className="font-bold">Photos obligatoires</h2>
+          <p className="text-sm text-discret">Le document ne peut pas être généré sans elles. Prenez-les au fil de la visite.</p>
+          <ul className="mt-2 flex flex-col gap-1 text-sm">
+            {photos.map((p) => (
+              <li key={p.libelle} className="flex items-baseline justify-between gap-3">
+                <span><span className="font-semibold">{p.libelle}</span> : {p.detail}</span>
+                <span className={`whitespace-nowrap font-semibold ${p.faite ? 'text-neuf' : 'text-mauvais'}`}>{p.faite ? 'Fait' : 'À prendre'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {refus && <Avis>Ce fichier n’a pas pu être lu : ce n’est pas une image, ou son format n’est pas pris en charge par ce téléphone.</Avis>}
       {bloquants.length === 0 ? (
         <p className="rounded-r-xl border-l-4 border-neuf bg-surface px-3 py-2 font-semibold" data-testid="verdict">Toutes les mentions obligatoires sont renseignées.</p>

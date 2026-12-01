@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../../auth/AuthProvider';
 import { Link } from 'react-router-dom';
 import { Alerte, Carte, classesBouton } from '../../components/ui';
-import type { EdlLigne } from '../../lib/edl';
+import { nommerLocataires, type EdlLigne, type Partie } from '../../lib/edl';
 import { local } from '../../lib/local';
 import { supabase } from '../../lib/supabase';
 
@@ -26,16 +26,35 @@ export function TableauDeBord() {
   const { profil, organisation, estAdmin } = useAuth();
   const [edl, setEdl] = useState<LigneEdl[] | null>(null);
   const [credits, setCredits] = useState<number | null>(null);
+  // Le nom du locataire fait le titre de chaque carte : c'est par lui qu'on reconnaît un état des lieux.
+  const [locataires, setLocataires] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!organisation) return;
     let actif = true;
     void (async () => {
+      const lire = async () => {
+        const logements = await local.lister<{ id: string; libelle: string; ville: string }>('logements', 'organisation_id', organisation.id);
+        const lues = await local.lister<EdlLigne>('edl', 'organisation_id', organisation.id);
+        const date = (e: EdlLigne) => e.updated_at ?? e._cree ?? e.date_edl;
+        if (actif) setEdl(lues.sort((x, y) => date(y).localeCompare(date(x))).map((e) => ({ ...e, logements: logements.find((l) => l.id === e.logement_id) ?? null })));
+        return lues;
+      };
+      // La liste connue de l'appareil s'affiche tout de suite ; celle du serveur la complète dès qu'elle arrive.
+      if ((await local.lister('edl', 'organisation_id', organisation.id)).length) await lire();
       await local.tirerListe(organisation.id);
-      const logements = await local.lister<{ id: string; libelle: string; ville: string }>('logements', 'organisation_id', organisation.id);
-      const lignes = await local.lister<EdlLigne>('edl', 'organisation_id', organisation.id);
-      const date = (e: EdlLigne) => e.updated_at ?? e._cree ?? e.date_edl;
-      if (actif) setEdl(lignes.sort((x, y) => date(y).localeCompare(date(x))).map((e) => ({ ...e, logements: logements.find((l) => l.id === e.logement_id) ?? null })));
+      const lignes = await lire();
+      // D'abord ce que l'appareil connaît (sans réseau), puis la liste complète du serveur.
+      const surAppareil: Record<string, string> = {};
+      for (const e of lignes) { const n = nommerLocataires(await local.lister<Partie>('edl_parties', 'edl_id', e.id)); if (n) surAppareil[e.id] = n; }
+      if (actif) setLocataires(surAppareil);
+      if (!lignes.length) return;
+      const { data } = await supabase.from('edl_parties').select('edl_id, role, prenom, nom, ordre').eq('role', 'locataire').in('edl_id', lignes.map((e) => e.id));
+      if (!actif || !data) return;
+      const duServeur: Record<string, string> = {};
+      for (const e of lignes) { const n = nommerLocataires(data.filter((p) => p.edl_id === e.id) as Partie[]); if (n) duServeur[e.id] = n; }
+      // Une saisie pas encore envoyée reste visible : la copie de l'appareil l'emporte.
+      setLocataires((l) => ({ ...duServeur, ...l }));
     })();
     // Le solde de crédits ne se lit qu'en ligne ; hors connexion, on affiche le dernier connu.
     const cle = `constatio.credits.${organisation.id}`;
@@ -75,13 +94,13 @@ export function TableauDeBord() {
       {edl?.map((e) => (
         <Link key={e.id} to={`/app/edl/${e.id}`} className="tuile flex flex-col gap-1 rounded-2xl border border-trait bg-surface p-4 hover:border-marque">
           <span className="flex items-center justify-between gap-3">
-            <span className="min-w-0 truncate font-semibold">{e.logements?.libelle ?? 'Logement'}</span>
+            <span className="min-w-0 truncate font-semibold" data-testid="titre-edl">{locataires[e.id] ?? e.logements?.libelle ?? 'Logement'}</span>
             <span className={`whitespace-nowrap rounded-full border border-current px-2 text-xs font-semibold ${STATUTS[e.statut].couleur}`}>
               {STATUTS[e.statut].libelle}
             </span>
           </span>
           <span className="text-sm text-discret">
-            {TYPES[e.type]} · {e.logements?.ville} · {new Date(e.date_edl).toLocaleDateString('fr-FR')}
+            {TYPES[e.type]} · {locataires[e.id] && e.logements?.libelle ? `${e.logements.libelle} · ` : ''}{e.logements?.ville} · {new Date(e.date_edl).toLocaleDateString('fr-FR')}
             {e.source === 'signabail' && e.statut === 'brouillon' && <span className="font-semibold text-marque"> · offert avec votre bail Signabail</span>}
           </span>
         </Link>

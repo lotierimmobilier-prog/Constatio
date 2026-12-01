@@ -94,3 +94,16 @@ export function Logo({ vers = '/' }: { vers?: string }) {
 export function PiedDePage() {
   return <p className="py-6 text-center text-xs text-discret">Service partenaire de Signabail — conçu par LOTIER</p>;
 }
+
+/** Silhouette de l'écran, affichée dès le premier instant : l'utilisateur voit la page se poser, pas un écran vide. */
+export function Squelette({ lignes = 6 }: { lignes?: number }) {
+  return (
+    <div role="status" aria-label="Chargement" className="flex animate-pulse flex-col gap-3" data-testid="squelette">
+      <div className="h-4 w-32 rounded bg-creux" />
+      <div className="h-8 w-2/3 rounded-lg bg-creux" />
+      <ul className="flex flex-col gap-3 lg:grid lg:grid-cols-2">
+        {Array.from({ length: lignes }, (_, i) => <li key={i} className="h-[72px] rounded-2xl border border-trait bg-surface" />)}
+      </ul>
+    </div>
+  );
+}

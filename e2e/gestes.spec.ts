@@ -1,3 +1,4 @@
+import { signerLesEntrees } from './base';
 import { expect, test, type Page } from '@playwright/test';
 
 const email = `zzrec-gestes-${Date.now()}@constatio.test`;
@@ -18,7 +19,7 @@ test('gestes rapides : phrases types, essai sur place, duplication, solde de la 
   await page.getByLabel(/J’accepte/).check();
   await page.getByRole('button', { name: 'Créer mon compte' }).click();
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
-  await page.getByText('Garage / parking', { exact: true }).click();
+  await page.locator('label').filter({ hasText: /^Garage \/ parking$/ }).click();
   await page.getByLabel('Adresse', { exact: true }).fill('9 rue du Port');
   await page.getByLabel('Code postal').fill('11100');
   await page.getByLabel('Ville').fill('Narbonne');
@@ -61,6 +62,7 @@ test('sortie : « inchangé depuis l’entrée » reprend états et remarques', 
   await page.getByLabel('Adresse e-mail').fill(email);
   await page.getByLabel('Mot de passe').fill(MDP);
   await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  signerLesEntrees(email);
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
   await page.getByLabel(/^Sortie/).check();
   await page.getByLabel('État des lieux d’entrée', { exact: true }).selectOption({ index: 1 });

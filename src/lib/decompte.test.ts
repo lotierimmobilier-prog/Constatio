@@ -49,3 +49,18 @@ describe('décompte du dépôt de garantie', () => {
     expect(centimes('-5')).toBeNull();
   });
 });
+
+describe('modifications concurrentes d’une retenue', () => {
+  const grille = [{ id: 'g1', categorie: 'sol', libelle: 'Parquet', duree_vie_ans: 15, franchise_ans: 0, part_residuelle_pct: 15, ordre: 0 }];
+  const depart = { id: 'r1', edl_id: 'e', element_id: null, libelle: 'Sol', montant_devis_cents: 0, ligne_grille_id: null, age_ans: null, vetuste_pct: 0, montant_retenu_cents: 0 };
+  it('le montant tapé puis la vétusté choisie aussitôt : les deux sont gardés', async () => {
+    const { recalculer } = await import('./decompte');
+    // Chaque modification part du dernier état, jamais de celui affiché avant la frappe.
+    let etat = recalculer({ ...depart, montant_devis_cents: 45000 }, grille);
+    etat = recalculer({ ...etat, ligne_grille_id: 'g1' }, grille);
+    etat = recalculer({ ...etat, age_ans: 6 }, grille);
+    expect(etat).toMatchObject({ montant_devis_cents: 45000, ligne_grille_id: 'g1', age_ans: 6, vetuste_pct: 34, montant_retenu_cents: 29700 });
+    // Retirer la vétusté ne touche pas au montant.
+    expect(recalculer({ ...etat, ligne_grille_id: null, age_ans: null }, grille)).toMatchObject({ montant_devis_cents: 45000, vetuste_pct: 0, montant_retenu_cents: 45000 });
+  });
+});

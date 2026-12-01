@@ -17,10 +17,20 @@ export function vetustePct(l: Pick<LigneGrille, 'duree_vie_ans' | 'franchise_ans
   const plafond = 100 - l.part_residuelle_pct;
   if (!(ageAns > l.franchise_ans)) return 0;
   if (ageAns >= l.duree_vie_ans || l.duree_vie_ans <= l.franchise_ans) return plafond;
-  return Math.round(((ageAns - l.franchise_ans) / (l.duree_vie_ans - l.franchise_ans)) * plafond * 100) / 100;
+  // Taux exact, sans arrondi : on n'arrondit qu'une fois, au centime, sur le montant retenu.
+  return ((ageAns - l.franchise_ans) / (l.duree_vie_ans - l.franchise_ans)) * plafond;
 }
+/** Le taux tel qu'on l'affiche et le conserve : deux décimales. Ne sert jamais au calcul. */
+export const pctAffiche = (pct: number) => Math.round(pct * 100) / 100;
 /** Ce qui reste à la charge du locataire, vétusté déduite. */
 export const montantRetenu = (devisCents: number, pct: number) => Math.max(0, Math.round(devisCents * (1 - Math.min(Math.max(pct, 0), 100) / 100)));
+
+/** Recalcule la vétusté et le montant retenu d'une retenue après une modification : une seule source pour ces deux valeurs. */
+export function recalculer(r: Retenue, grille: LigneGrille[]): Retenue {
+  const ligne = grille.find((g) => g.id === r.ligne_grille_id);
+  const pct = ligne && r.age_ans !== null ? vetustePct(ligne, r.age_ans) : 0;
+  return { ...r, vetuste_pct: pctAffiche(pct), montant_retenu_cents: montantRetenu(r.montant_devis_cents, pct) };
+}
 
 export interface Degradation { element: Element; avant: Etat; apres: Etat; observationsEntree: string | null }
 /** Les éléments dont l'état s'est dégradé entre l'entrée et la sortie. */
@@ -34,6 +44,16 @@ export function degradations(sortie: Element[], entree: Element[]): Degradation[
 }
 
 export interface Bilan { depot: number; retenues: number; autres: number; aRestituer: number; resteDu: number; conforme: boolean; dateLimite: string }
+/**
+ * L'unique phrase sur le délai de restitution (loi du 6 juillet 1989, art. 22) : un mois si la sortie est
+ * conforme à l'entrée, deux mois sinon. Tant que le dépôt n'est pas saisi, aucune échéance n'est annoncée.
+ */
+export function messageDelai(b: Bilan, jourEnClair: (j: string) => string): string {
+  if (b.depot <= 0) return 'Saisissez le montant du dépôt de garantie : la somme à restituer et la date limite seront calculées.';
+  return `À restituer au plus tard le ${jourEnClair(b.dateLimite)} : ${b.conforme
+    ? 'un mois après la remise des clés, la sortie étant conforme à l’entrée'
+    : 'deux mois après la remise des clés, la sortie n’étant pas conforme à l’entrée'} (loi du 6 juillet 1989, article 22).`;
+}
 /** Le solde du dépôt et la date limite de restitution. `remiseCles` au format AAAA-MM-JJ. */
 export function bilan(depotCents: number, retenues: Pick<Retenue, 'montant_retenu_cents'>[], autresCents: number, remiseCles: string, ecarts: number): Bilan {
   const total = retenues.reduce((s, r) => s + r.montant_retenu_cents, 0);

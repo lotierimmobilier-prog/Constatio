@@ -8,7 +8,9 @@ export function useVerrou(): { id: string; verrouille: boolean } {
   const { id } = useParams();
   const [verrouille, setVerrouille] = useState(false);
   useEffect(() => {
-    void chargerEdl(id!).then((r) => setVerrouille(r?.edl.statut !== 'brouillon'));
+    const lire = (r: Awaited<ReturnType<typeof chargerEdl>>) => setVerrouille(r?.edl.statut !== 'brouillon');
+    // La copie locale suffit pour afficher ; si le serveur dit autre chose (document généré ailleurs), le verrou suit.
+    void chargerEdl(id!, () => void chargerEdl(id!).then(lire)).then(lire);
   }, [id]);
   return { id: id!, verrouille };
 }

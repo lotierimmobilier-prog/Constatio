@@ -4,7 +4,7 @@ import { EnteteEdl, useVerrou } from '../../components/EnteteEdl';
 import { Reserves } from '../../components/Reserves';
 import { Signatures } from '../../components/Signatures';
 import { Alerte, Bouton, Carte, classesBouton } from '../../components/ui';
-import { adresseDocument, construireApercu, genererDocument, rouvrir, type Apercu } from '../../lib/document';
+import { adresseDocument, construireApercu, genererDocument, pourcentageGeneration, rouvrir, type Apercu, type EtapeGeneration } from '../../lib/document';
 import { chargerEdl, controlerEdl, type EdlLigne, type Logement } from '../../lib/edl';
 import { local } from '../../lib/local';
 
@@ -25,7 +25,7 @@ export function EdlApercu() {
   const [renonce, setRenonce] = useState(false);
 
   const charger = useCallback(async () => {
-    const fiche = await chargerEdl(id);
+    const fiche = await chargerEdl(id, () => void charger());
     if (!fiche) return setEtat('introuvable');
     setEdl(fiche.edl);
     setLogement(fiche.logement);
@@ -45,11 +45,14 @@ export function EdlApercu() {
     setMessage({ ton: 'succes', texte: 'Paiement reçu. La signature électronique s’active ci-dessous sous quelques instants.' });
   }, []);
 
+  const [progres, setProgres] = useState<EtapeGeneration | null>(null);
   async function generer() {
     setConfirmer(false);
     setEtat('generation');
     setMessage(null);
-    const r = await genererDocument(id);
+    setProgres(null);
+    const r = await genererDocument(id, setProgres);
+    setProgres(null);
     if (r.statut === 'genere' || r.statut === 'deja') {
       setMessage({ ton: 'succes', texte: `Document généré.${'photos_manquantes' in r && r.photos_manquantes ? ` ${r.photos_manquantes} photo(s) n’ont pas pu être jointes : rouvrez l’état des lieux pour les reprendre.` : ''}` });
     } else if (r.statut === 'reseau') {
@@ -60,6 +63,7 @@ export function EdlApercu() {
         incomplet: 'Des mentions obligatoires manquent : corrigez-les dans les contrôles.',
         signe: 'Cet état des lieux est déjà signé.',
         session: 'Votre session a expiré : reconnectez-vous.',
+        trop_lourd: 'Le document dépasse la taille admise (50 Mo), à cause du nombre de photos. Rouvrez l’état des lieux et retirez les photos en double, puis relancez.',
         droit: 'Votre administrateur ne vous a pas donné le droit de générer le document définitif. Demandez-lui de le faire, ou de vous y autoriser.',
       };
       setMessage({ ton: 'erreur', texte: textes[r.motif] ?? 'La génération a échoué. Rien n’est perdu : réessayez dans un instant.', versCompte: r.motif === 'credit' });
@@ -121,7 +125,8 @@ export function EdlApercu() {
             ) : (
               <>
                 <p className="text-sm text-discret">Sans filigrane, avec son empreinte numérique : c’est lui que les parties signeront.</p>
-                <Bouton disabled={etat === 'generation'} onClick={() => setConfirmer(true)} data-testid="generer">{etat === 'generation' ? 'Génération en cours…' : 'Générer le document définitif'}</Bouton>
+                <Bouton disabled={etat === 'generation'} onClick={() => setConfirmer(true)} data-testid="generer">{etat === 'generation' ? `Génération en cours… ${progres ? pourcentageGeneration(progres) : 0} %` : 'Générer le document définitif'}</Bouton>
+                {etat === 'generation' && <Progression etape={progres} />}
               </>
             )}
           </Carte>
@@ -158,7 +163,8 @@ export function EdlApercu() {
             ) : (
               <>
                 <p className="text-sm">L’état des lieux est terminé, mais son document n’a pas pu être déposé. Relancez la génération : elle ne coûte rien.</p>
-                <Bouton disabled={etat === 'generation'} onClick={generer} data-testid="generer">{etat === 'generation' ? 'Génération en cours…' : 'Relancer la génération'}</Bouton>
+                <Bouton disabled={etat === 'generation'} onClick={generer} data-testid="generer">{etat === 'generation' ? `Génération en cours… ${progres ? pourcentageGeneration(progres) : 0} %` : 'Relancer la génération'}</Bouton>
+                {etat === 'generation' && <Progression etape={progres} />}
               </>
             )}
             <p className="text-sm text-discret">Une erreur ? Tant que personne n’a signé, rouvrez l’état des lieux : le document actuel est retiré, et le nouveau ne coûte rien.</p>
@@ -168,5 +174,22 @@ export function EdlApercu() {
         </>
       )}
     </>
+  );
+}
+
+/** L'avancement de la génération : une barre, un pourcentage, et ce qui se passe en clair. */
+function Progression({ etape }: { etape: EtapeGeneration | null }) {
+  const pct = etape ? pourcentageGeneration(etape) : 0;
+  return (
+    <div className="flex flex-col gap-1" data-testid="progression">
+      <div className="h-2 overflow-hidden rounded-full bg-creux" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Avancement de la génération">
+        <div className="h-full bg-repere transition-[width] duration-300" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="text-sm text-discret">
+        {!etape ? 'Envoi des dernières saisies…'
+          : etape.phase === 'photos' ? `Préparation des photos : ${etape.faites} sur ${etape.total}. Gardez cet écran ouvert.`
+          : `Assemblage du document${etape.photos > 60 ? ` (${etape.photos} photos : comptez jusqu’à une minute)` : ''}. Gardez cet écran ouvert.`}
+      </p>
+    </div>
   );
 }

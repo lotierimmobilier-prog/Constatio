@@ -44,7 +44,8 @@ export function Photos({ edl, cible, photos, quoi, verrouille, onChange }: {
   const courantes = useRef(photos);
   courantes.current = photos;
   async function ajouterUne(fichier: File) {
-    const r = await ajouterPhotos(edl, cible, [fichier], quoi);
+    // Image prise à l'instant par l'appareil photo de l'application : la date est celle de la prise de vue.
+    const r = await ajouterPhotos(edl, cible, [fichier], quoi, { surPlace: true });
     courantes.current = [...courantes.current, ...r.ajoutees];
     onChange(courantes.current);
   }
@@ -92,7 +93,7 @@ export function Photos({ edl, cible, photos, quoi, verrouille, onChange }: {
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <p className="min-w-0 text-sm">
               <span className="block font-semibold">{quoi}</span>
-              <span className="block opacity-80">Prise le {heurePhoto(ouverte)}{lieuPhoto(ouverte) ? ` · ${lieuPhoto(ouverte)}` : ' · position non enregistrée'}</span>
+              <span className="block opacity-80">{ouverte.date_source === 'import' ? 'Importée le' : 'Prise le'} {heurePhoto(ouverte)}{lieuPhoto(ouverte) ? ` · ${lieuPhoto(ouverte)}` : ' · position non enregistrée'}</span>
             </p>
             <button type="button" onClick={() => setOuverte(null)} className="min-h-[44px] rounded-xl border-2 border-fond px-4 font-semibold">Fermer</button>
           </div>

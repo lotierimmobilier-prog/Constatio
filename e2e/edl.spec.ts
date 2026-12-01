@@ -1,3 +1,4 @@
+import { signerLesEntrees } from './base';
 import { expect, test, type Page } from '@playwright/test';
 
 const email = `zzrec-edl-${Date.now()}@constatio.test`;
@@ -69,8 +70,10 @@ test('visite d’une pièce : états, détail, élément ajouté, enregistrement
   await page.getByLabel('Observations sur la pièce').click(); // quitter le champ enregistre
   await expect(element(page, 'sol')).toContainText('Sol · Parquet stratifié');
 
-  await element(page, 'tringles').getByRole('button', { name: 'Détail' }).click();
-  await element(page, 'tringles').getByRole('button', { name: 'Sans objet' }).click();
+  // Sixième choix, à côté de N / B / U / M / HS : l'élément n'existe pas dans ce logement.
+  await element(page, 'tringles').getByRole('button', { name: 'Absent / Sans objet' }).click();
+  // « Le reste est en bon état » ne note jamais d'office ce qui peut manquer (chauffage, placard…).
+  await expect(page.getByTestId('a-noter')).toContainText('chauffage');
   await page.getByLabel('Ajouter un élément').fill('Cheminée');
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await expect(page.getByText('Cheminée')).toBeVisible();
@@ -81,7 +84,7 @@ test('visite d’une pièce : états, détail, élément ajouté, enregistrement
   await expect(element(page, 'sol').getByRole('button', { name: 'Bon état' })).toHaveAttribute('aria-pressed', 'true');
   await expect(element(page, 'volets').getByRole('button', { name: 'Hors service' })).toHaveAttribute('aria-pressed', 'true');
   await expect(element(page, 'sol')).toContainText('Note ✓');
-  await expect(element(page, 'tringles')).toContainText('Sans objet');
+  await expect(element(page, 'tringles').getByRole('button', { name: 'Absent / Sans objet', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   // Un second appui efface l'état.
   await element(page, 'murs').getByRole('button', { name: 'État d’usage' }).click();
@@ -93,6 +96,8 @@ test('visite d’une pièce : états, détail, élément ajouté, enregistrement
   await page.getByRole('link', { name: '← Toutes les pièces' }).click();
   await expect(page.getByTestId('avancement')).toContainText('4 éléments sur');
   await expect(page.getByTestId('avancement')).toContainText('2 à signaler');
+  // Dans la liste des pièces, le compteur et l'avancement ne sont pas collés (« 2 à signaler · 4 / 12 »).
+  await expect(page.getByRole('listitem').filter({ hasText: 'Séjour' })).toContainText(/2 à signaler · \d/);
   await photo(page, '7-vue-ensemble');
 });
 
@@ -104,7 +109,7 @@ test('pièces : ajout d’un jardin, renommage, suppression', async ({ page }) =
   await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await expect(page.getByRole('listitem')).toHaveCount(8);
   await page.getByRole('link', { name: /Jardin et extérieurs/ }).click();
-  await expect(page.getByText('Palmiers, bambous et plantes invasives')).toBeVisible();
+  await expect(page.getByTestId('element-invasives')).toBeVisible();
   await element(page, 'pelouse').getByRole('button', { name: 'Détail' }).click();
   await expect(page.getByLabel('Tondue le…')).toBeVisible();
 
@@ -116,6 +121,26 @@ test('pièces : ajout d’un jardin, renommage, suppression', async ({ page }) =
   await page.getByRole('button', { name: 'Supprimer la pièce' }).click();
   await expect(page).toHaveURL(/\/app\/edl\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('listitem')).toHaveCount(7);
+
+  // Une pièce dont le nom existe déjà est numérotée, et se range avant « Équipements et sécurité ».
+  await page.getByRole('button', { name: 'Ajouter une pièce ou un extérieur' }).click();
+  await page.getByLabel('Type de pièce').selectOption('chambre');
+  await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
+  await expect(page.getByRole('listitem')).toHaveCount(8);
+  await expect(page.getByRole('listitem').nth(6)).toContainText('Chambre 2');
+  await expect(page.getByRole('listitem').nth(7)).toContainText('Équipements et sécurité');
+  // Supprimer une pièce déjà constatée demande confirmation ; « Garder » ne supprime rien.
+  await page.getByRole('link', { name: /Chambre 2/ }).click();
+  await element(page, 'sol').getByRole('button', { name: 'Bon état' }).click();
+  await page.getByRole('button', { name: 'Renommer ou supprimer cette pièce' }).click();
+  await page.getByRole('button', { name: 'Supprimer la pièce' }).click();
+  const confirmation = page.getByTestId('confirmer-suppression-piece');
+  await expect(confirmation).toContainText('Supprimer « Chambre 2 »');
+  await confirmation.getByRole('button', { name: 'Garder' }).click();
+  await expect(page.getByRole('heading', { name: 'Chambre 2' })).toBeVisible();
+  await page.getByRole('button', { name: 'Supprimer la pièce' }).click();
+  await confirmation.getByRole('button', { name: 'Supprimer', exact: true }).click();
+  await expect(page.getByRole('listitem')).toHaveCount(7);
 });
 
 test('parties : bailleur repris du compte, locataire ajouté', async ({ page }) => {
@@ -124,24 +149,112 @@ test('parties : bailleur repris du compte, locataire ajouté', async ({ page }) 
   await page.getByRole('link', { name: /Parties/ }).click();
   await expect(page.getByRole('heading', { name: 'Bailleur · ZZREC Vidal' })).toBeVisible();
   await page.getByRole('button', { name: 'Ajouter un locataire' }).click();
-  const fiche = page.locator('section', { has: page.getByRole('heading', { name: 'Locataire', exact: true }) });
-  await fiche.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(fiche.getByRole('alert')).toContainText('Indiquez le nom');
-  await fiche.getByLabel('Prénom').fill('Hugo');
-  await fiche.getByLabel('Nom ou société').fill('ZZREC Marty');
-  await fiche.getByLabel('E-mail').fill('zzrec-hugo@constatio.test');
-  await fiche.getByRole('button', { name: 'Enregistrer' }).click();
+  // Chaque champ s'enregistre en le quittant : il n'y a plus de bouton « Enregistrer ».
+  const fiche = page.locator('section', { has: page.getByRole('heading', { name: /^Locataire/ }) });
+  await expect(fiche.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+  await fiche.getByLabel('Nom', { exact: true }).focus();
+  await fiche.getByLabel('Nom', { exact: true }).blur();
+  await expect(fiche.getByText('Indiquez le nom, ou la dénomination de la société.')).toBeVisible();
+  await fiche.getByLabel('Prénom', { exact: true }).fill('Hugo');
+  await fiche.getByLabel('Nom', { exact: true }).fill('ZZREC Marty');
+  await fiche.getByLabel('Nom', { exact: true }).blur();
   await expect(page.getByRole('heading', { name: 'Locataire · Hugo ZZREC Marty' })).toBeVisible();
+  await expect(fiche.getByTestId('partie-enregistree')).toBeVisible();
+  // Un champ refusé dit pourquoi, sous lui, et ne s'enregistre pas ; les autres ne l'attendent pas.
+  await fiche.getByLabel('Téléphone').fill('12345');
+  await fiche.getByLabel('Téléphone').blur();
+  await expect(fiche.getByText(/Numéro non reconnu/)).toBeVisible();
+  await fiche.getByLabel('Téléphone').fill('06 12 34 56 78');
+  // « Enregistré » disparaît dès qu'un champ est modifié.
+  await expect(fiche.getByTestId('partie-enregistree')).toHaveCount(0);
+  // On quitte la page sans rien valider : la dernière saisie (l'e-mail) est gardée.
+  await fiche.getByLabel('E-mail').fill('zzrec-hugo@constatio.test');
+  await page.getByRole('link', { name: '← Retour à l’état des lieux' }).click();
+  await page.getByRole('link', { name: /Parties/ }).click();
+  await expect(fiche.getByLabel('E-mail')).toHaveValue('zzrec-hugo@constatio.test');
+  await expect(fiche.getByLabel('Téléphone')).toHaveValue('06 12 34 56 78');
   await photo(page, '9-parties');
   await page.getByRole('link', { name: '← Retour à l’état des lieux' }).click();
   await expect(page.getByText('Locataire : Hugo ZZREC Marty')).toBeVisible();
 });
 
+test('ergonomie : ouverture immédiate, légende, photos annoncées, affichage à 375 px', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  const sansDebordement = async (ou: string) => expect(await page.evaluate(() => document.documentElement.scrollWidth), `défilement horizontal : ${ou}`).toBeLessThanOrEqual(375);
+  await connecter(page);
+  // La carte porte le nom du locataire ; le logement reste lisible dessous.
+  const carte = page.getByRole('link', { name: /ZZREC T2 Balances/ });
+  await expect(carte.getByTestId('titre-edl')).toHaveText('Hugo ZZREC Marty');
+  await sansDebordement('liste');
+
+  // Première ouverture sur ce navigateur : l'état des lieux descend du serveur.
+  await carte.click();
+  await expect(page.getByRole('heading', { name: 'ZZREC T2 Balances' })).toBeVisible();
+  await sansDebordement('vue d’ensemble');
+  await page.getByRole('link', { name: '← Mes états des lieux' }).click();
+  await expect(carte).toBeVisible();
+
+  // Réseau très lent (3 s par requête) : l'écran s'ouvre quand même en moins d'une seconde, depuis l'appareil.
+  await page.route('**/rest/v1/**', async (route) => { await new Promise((r) => setTimeout(r, 3000)); await route.continue(); });
+  let depart = Date.now();
+  await carte.click();
+  await expect(page.getByRole('heading', { name: 'ZZREC T2 Balances' })).toBeVisible();
+  expect(Date.now() - depart, 'ouverture de l’état des lieux').toBeLessThan(1000);
+  depart = Date.now();
+  await page.getByRole('link', { name: /Séjour/ }).click();
+  await expect(page.getByRole('heading', { name: 'Séjour' })).toBeVisible();
+  expect(Date.now() - depart, 'ouverture d’une pièce').toBeLessThan(1000);
+  await page.unroute('**/rest/v1/**');
+
+  // Légende en tête de pièce, six choix, rien qui dépasse à 375 px.
+  await expect(page.getByTestId('legende')).toContainText('N Neuf');
+  await expect(page.getByTestId('legende')).toContainText('Abs. Absent / Sans objet');
+  await expect(element(page, 'sol').getByRole('button', { name: 'Bon état' })).toHaveAttribute('title', 'Bon état');
+  await sansDebordement('pièce');
+  // On n'« essaie » pas un sol ; une prise, si.
+  await element(page, 'sol').getByRole('button', { name: /Note|Détail/ }).click();
+  await expect(page.getByText('Essayé sur place')).toHaveCount(0);
+  await element(page, 'sol').getByRole('button', { name: 'Fermer' }).click();
+  await element(page, 'electricite').getByRole('button', { name: 'Détail' }).click();
+  await expect(page.getByText('Essayé sur place')).toBeVisible();
+  await sansDebordement('détail d’un élément');
+
+  // Les photos obligatoires sont annoncées dès l'écran des contrôles.
+  await page.getByRole('link', { name: '← Toutes les pièces' }).click();
+  await page.getByTestId('lien-controles').click();
+  const annonce = page.getByTestId('photos-obligatoires');
+  for (const libelle of ['Compteurs', 'Trousseau de clés', 'Détecteur de fumée', 'VMC / aération']) await expect(annonce).toContainText(libelle);
+  await expect(annonce).toContainText('À prendre');
+  // « −6 °C » garde sa majuscule dans la liste du mobilier manquant.
+  await expect(page.getByText(/−6 °C|- ?6 °C/).first()).toBeVisible();
+  await sansDebordement('contrôles');
+  for (const etape of ['parties', 'compteurs', 'cles', 'inventaire']) {
+    await page.goto(page.url().replace(/\/edl\/([0-9a-f-]{36}).*$/, `/edl/$1/${etape}`));
+    await expect(page.getByRole('link', { name: '← Retour à l’état des lieux' })).toBeVisible();
+    await sansDebordement(etape);
+  }
+
+  // Signabail : plus de « Bientôt disponible » ; le brouillon arrive tout seul.
+  await page.goto('/app/edl/nouveau');
+  await expect(page.getByTestId('info-signabail')).toContainText('il n’y a rien à importer');
+  await expect(page.getByText('Bientôt disponible')).toHaveCount(0);
+  await sansDebordement('nouvel état des lieux');
+});
+
+
 test('sortie : repart de l’entrée et affiche l’état d’origine', async ({ page }) => {
   await connecter(page);
   await page.getByRole('link', { name: 'Nouvel état des lieux' }).click();
   await page.getByLabel(/^Sortie/).check();
+  // Un brouillon d'entrée ne sert pas de référence : seule une entrée signée est proposée.
+  await expect(page.getByTestId('aucune-entree')).toBeVisible();
+  await expect(page.getByLabel(/Repartir de l’état des lieux d’entrée/)).toHaveCount(0);
+  signerLesEntrees(email);
+  await page.reload();
+  await page.getByLabel(/^Sortie/).check();
   await expect(page.getByLabel(/Repartir de l’état des lieux d’entrée/)).toBeChecked();
+  // La liste dit de quelle entrée il s'agit : logement, date, locataire.
+  await expect(page.getByLabel('État des lieux d’entrée', { exact: true }).locator('option').nth(1)).toHaveText(/ZZREC T2 Balances — \d{2}\/\d{2}\/\d{4} — Hugo ZZREC Marty/);
   await page.getByLabel('État des lieux d’entrée', { exact: true }).selectOption({ index: 1 });
   await page.getByRole('button', { name: 'Créer le brouillon' }).click();
   await expect(page).toHaveURL(/\/app\/edl\/[0-9a-f-]{36}$/);

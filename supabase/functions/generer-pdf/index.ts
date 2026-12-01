@@ -33,13 +33,14 @@ async function lire(client: SupabaseClient, id: string): Promise<LignesEdl | nul
   const edl = lu(await client.from('edl').select('*').eq('id', id).maybeSingle());
   if (!edl) return null;
   const fille = async (table: string, de = id) => lu(await client.from(table).select('*').eq('edl_id', de)) ?? [];
-  const [logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree] = await Promise.all([
+  const [logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree, inventaireEntree] = await Promise.all([
     client.from('logements').select('*').eq('id', edl.logement_id).single().then(lu),
     client.from('organisations').select('*').eq('id', edl.organisation_id).maybeSingle().then(lu),
     fille('edl_parties'), fille('edl_pieces'), fille('edl_elements'), fille('edl_compteurs'), fille('edl_cles'), fille('edl_inventaire'), fille('edl_photos'),
     edl.entree_id ? fille('edl_elements', edl.entree_id) : Promise.resolve([]),
+    edl.entree_id ? fille('edl_inventaire', edl.entree_id) : Promise.resolve([]),
   ]);
-  return { edl, logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree };
+  return { edl, logement, organisation, parties, pieces, elements, compteurs, cles, inventaire, photos, elementsEntree, inventaireEntree };
 }
 
 function aControler(l: LignesEdl): DonneesControle {
@@ -48,6 +49,7 @@ function aControler(l: LignesEdl): DonneesControle {
     meuble: !!l.logement.meuble || ['meuble', 'mobilite', 'etudiant'].includes(l.edl.bail_type),
     sansCompteurs: l.logement.type_bien === 'garage',
     entreeConnue: !!l.edl.entree_id || !!l.edl.date_edl_entree,
+    dateEdl: l.edl.date_edl ?? null, dateEntree: l.edl.date_edl_entree ?? null,
     parties: l.parties as DonneesControle['parties'], pieces: l.pieces as DonneesControle['pieces'], elements: l.elements as DonneesControle['elements'],
     compteurs: l.compteurs as DonneesControle['compteurs'], cles: l.cles as DonneesControle['cles'], inventaire: l.inventaire as DonneesControle['inventaire'], photos: l.photos as DonneesControle['photos'],
   };
@@ -85,12 +87,26 @@ Deno.serve(async (requete) => {
       lignes = (await lire(client, edl_id))!;
     }
 
+    // Le document porte la copie allégée de chaque photo ({organisation}/{edl}/doc/{id}.jpg), déposée par
+    // l'application : 200 originaux (70 Mo) dépassent la mémoire de cette fonction. Sans copie, l'original.
     const octets = new Map<string, Uint8Array>();
-    for (const p of lignes.photos) {
-      const fichier = await client.storage.from('edl').download(p.storage_path);
-      if (fichier.data) octets.set(p.id, new Uint8Array(await fichier.data.arrayBuffer()));
-      else console.error('generer-pdf : photo illisible', p.id, fichier.error?.message);
+    const dossier = `${lignes.edl.organisation_id}/${edl_id}/doc`;
+    const allegees = new Set<string>();
+    for (let debut = 0; ; debut += 1000) {
+      const liste = await client.storage.from('edl').list(dossier, { limit: 1000, offset: debut });
+      if (liste.error || !liste.data?.length) break;
+      for (const f of liste.data) allegees.add(f.name);
+      if (liste.data.length < 1000) break;
     }
+    const file = [...lignes.photos];
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let p = file.shift(); p; p = file.shift()) {
+        let fichier = allegees.has(`${p.id}.jpg`) ? await client.storage.from('edl').download(`${dossier}/${p.id}.jpg`) : null;
+        if (!fichier?.data) fichier = await client.storage.from('edl').download(p.storage_path);
+        if (fichier.data) octets.set(p.id, new Uint8Array(await fichier.data.arrayBuffer()));
+        else console.error('generer-pdf : photo illisible', p.id, fichier.error?.message);
+      }
+    }));
     const manquantes = lignes.photos.length - octets.size;
     // Logo du compte professionnel, s'il en a déposé un.
     let logo: Uint8Array | null = null;
@@ -113,6 +129,8 @@ Deno.serve(async (requete) => {
 
     const service = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     const depot = await service.storage.from('edl').upload(chemin, pdf, { contentType: 'application/pdf', upsert: true });
+    // Trop de photos pour un seul fichier : on le dit, plutôt qu'une erreur muette.
+    if (depot.error && /exceeded the maximum allowed size|too large|413/i.test(depot.error.message)) throw new Refus(413, 'trop_lourd');
     if (depot.error) throw new Error(`dépôt : ${depot.error.message}`);
     lu(await service.rpc('edl_deposer_pdf', { p_edl: edl_id, p_chemin: chemin, p_sha256: sha256, p_acteur: qui.user.id, p_pages: pages, p_octets: pdf.length, p_cases: cases }));
     return json(200, { statut: 'genere', pdf_path: chemin, pdf_sha256: sha256, pages, photos_manquantes: manquantes });
