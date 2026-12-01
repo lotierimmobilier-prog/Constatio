@@ -94,6 +94,9 @@ test('document : aperçu gratuit, génération payée par un crédit, verrou, r�
   expect(sql(`select statut || ' ' || pdf_sha256 || ' ' || credit_consomme from public.edl where id = '${edl}'`)).toBe(`termine ${empreinte} true`);
   expect(sql(`select restant from public.credit_lots where organisation_id = '${org}'`)).toBe('0');
   expect(sql(`select string_agg(evenement, ',' order by id) from public.edl_journal where edl_id = '${edl}' and evenement in ('finalise', 'pdf_genere')`)).toBe('finalise,pdf_genere');
+  // Le document porte une copie allégée de chaque photo ; l'original reste en place.
+  expect(sql(`select count(*) from storage.objects where bucket_id = 'edl' and name like '%/${edl}/doc/%.jpg'`)).toBe(sql(`select count(*) from public.edl_photos where edl_id = '${edl}'`));
+  expect(sql(`select count(*) from storage.objects o join public.edl_photos p on p.storage_path = o.name where p.edl_id = '${edl}'`)).toBe(sql(`select count(*) from public.edl_photos where edl_id = '${edl}'`));
   const reponse = await page.request.get((await page.getByTestId('ouvrir-document').getAttribute('href'))!);
   const octets = await reponse.body();
   // Le fichier servi est exactement celui dont l'empreinte est conservée.
