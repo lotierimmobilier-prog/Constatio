@@ -48,3 +48,27 @@ export async function signaturesDe(edlId: string): Promise<SignatureRecue[] | nu
   const { data, error } = await supabase.from('edl_signatures').select('partie_id, signe_le, mode').eq('edl_id', edlId);
   return error ? null : (data as SignatureRecue[]);
 }
+
+// ── Transmettre le lien de signature ─────────────────────────────────────────
+/** « 06 12 34 56 78 » → « 33612345678 » (forme attendue par WhatsApp) ; vide si le numéro n'est pas reconnu. */
+export function numeroInternational(telephone: string | null | undefined): string {
+  const s = (telephone ?? '').replace(/[\s.\-()]/g, '');
+  if (/^0[1-9]\d{8}$/.test(s)) return `33${s.slice(1)}`;
+  if (/^\+[1-9]\d{7,14}$/.test(s)) return s.slice(1);
+  if (/^00[1-9]\d{7,14}$/.test(s)) return s.slice(2);
+  return '';
+}
+/**
+ * Les adresses qui ouvrent WhatsApp, les SMS ou la messagerie avec le message prêt. Avec le numéro ou
+ * l'e-mail de la personne quand ils sont connus ; sinon l'application laisse choisir le destinataire.
+ */
+export function liensPartage(lien: string, a: { telephone?: string | null; email?: string | null } = {}): { texte: string; whatsapp: string; sms: string; courriel: string } {
+  const texte = `Bonjour, voici le lien pour lire et signer l’état des lieux : ${lien}`;
+  const t = encodeURIComponent(texte), numero = numeroInternational(a.telephone);
+  return {
+    texte,
+    whatsapp: `https://wa.me/${numero}?text=${t}`,
+    sms: `sms:${numero ? `+${numero}` : ''}?&body=${t}`,
+    courriel: `mailto:${encodeURIComponent((a.email ?? '').trim())}?subject=${encodeURIComponent('État des lieux à signer')}&body=${t}`,
+  };
+}

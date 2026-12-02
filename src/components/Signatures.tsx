@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alerte, Bouton, Carte } from './ui';
+import { Alerte, Bouton, Carte, classesBouton } from './ui';
 import { PadSignature } from './PadSignature';
 import { ROLES_PARTIE, type Partie } from '../lib/edl';
 import { local } from '../lib/local';
-import { demander, messageSignature, signaturesDe, type SignatureRecue } from '../lib/signature';
+import { demander, liensPartage, messageSignature, signaturesDe, type SignatureRecue } from '../lib/signature';
 import { supabase } from '../lib/supabase';
 
 const quand = (iso: string) => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -94,13 +94,14 @@ export function Signatures({ edlId, documentAdresse, onSigne }: { edlId: string;
     if (r.statut !== 'ok') return setErreur(messageSignature(r));
     setLiens((l) => ({ ...l, [partie.id]: { lien: r.lien as string, expire_le: r.expire_le as string } }));
   }
+  /** Le menu de partage du téléphone, quand il existe (sur ordinateur, les boutons directs suffisent). */
   async function partager(partie: Partie) {
     const l = liens[partie.id];
-    const texte = `Bonjour, voici le lien pour lire et signer l’état des lieux : ${l.lien}`;
-    try {
-      if (navigator.share) await navigator.share({ title: 'État des lieux à signer', text: texte });
-      else { await navigator.clipboard.writeText(l.lien); setLiens((x) => ({ ...x, [partie.id]: { ...l, copie: true } })); }
-    } catch { /* partage annulé */ }
+    try { await navigator.share({ title: 'État des lieux à signer', text: liensPartage(l.lien).texte }); } catch { /* partage annulé */ }
+  }
+  async function copier(partie: Partie) {
+    const l = liens[partie.id];
+    try { await navigator.clipboard.writeText(l.lien); setLiens((x) => ({ ...x, [partie.id]: { ...l, copie: true } })); } catch { setErreur('Le lien n’a pas pu être copié : sélectionnez-le à la main.'); }
   }
   async function finir() {
     setOccupe(true); setErreur(null);
@@ -183,9 +184,21 @@ export function Signatures({ edlId, documentAdresse, onSigne }: { edlId: string;
               )}
               {!s && liens[p.id] && (
                 <div className="flex flex-col gap-2 rounded-lg bg-creux p-2">
-                  <p className="text-sm">Lien personnel, valable jusqu’au {quand(liens[p.id].expire_le)}. Transmettez-le uniquement à {nomDe(p)} : quiconque le détient peut signer à sa place.</p>
+                  <p className="text-sm">Lien personnel, valable jusqu’à sa signature. Transmettez-le uniquement à {nomDe(p)} : quiconque le détient peut signer à sa place.</p>
                   <p className="break-all text-xs" data-testid="lien-signature">{liens[p.id].lien}</p>
-                  <Bouton variante="contour" onClick={() => partager(p)}>{liens[p.id].copie ? 'Lien copié' : 'Partager le lien'}</Bouton>
+                  {(() => {
+                    const envoi = liensPartage(liens[p.id].lien, { telephone: p.telephone, email: p.email });
+                    const lienBouton = `${classesBouton('contour')} !min-h-[44px] !px-2 !text-sm`;
+                    return (
+                      <div className="grid grid-cols-2 gap-2" data-testid="partage">
+                        <a className={lienBouton} href={envoi.whatsapp} target="_blank" rel="noreferrer" data-testid="partage-whatsapp">WhatsApp</a>
+                        <a className={lienBouton} href={envoi.sms} data-testid="partage-sms">SMS</a>
+                        <a className={lienBouton} href={envoi.courriel} data-testid="partage-courriel">E-mail</a>
+                        <Bouton variante="contour" className="!min-h-[44px] !px-2 !text-sm" onClick={() => copier(p)} data-testid="partage-copier">{liens[p.id].copie ? 'Lien copié ✓' : 'Copier le lien'}</Bouton>
+                        {typeof navigator.share === 'function' && <Bouton variante="contour" className="col-span-2 !min-h-[44px] !text-sm" onClick={() => partager(p)}>Autre application…</Bouton>}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </li>

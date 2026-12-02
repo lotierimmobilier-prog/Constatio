@@ -169,7 +169,7 @@ export function Confidentialite() {
       <ul>
         <li><strong>États des lieux, photos, signatures et journal de preuve</strong> : pendant la durée de vie du compte et, pour un état des lieux signé, pendant la durée du bail augmentée du délai de prescription applicable, sauf demande d’effacement compatible avec nos obligations légales.</li>
         <li><strong>Brouillons</strong> : jusqu’à leur suppression par l’utilisateur.</li>
-        <li><strong>Liens de signature</strong> : valables sept jours pour signer, puis trente jours pour retrouver son exemplaire ; seule une empreinte du lien est conservée.</li>
+        <li><strong>Liens de signature</strong> : valables jusqu’à la signature, puis trente jours pour retrouver son exemplaire ; seule une empreinte du lien est conservée.</li>
         <li><strong>Données de facturation</strong> : dix ans (art. L.123-22 du Code de commerce).</li>
         <li><strong>Compte</strong> : jusqu’à sa fermeture, puis archivage des seules données soumises à une obligation légale.</li>
       </ul>

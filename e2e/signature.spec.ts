@@ -104,6 +104,11 @@ test('signature : sur place puis à distance, exemplaire signé et dossier de pr
   // Seule l'empreinte du jeton est en base.
   expect(sql(`select count(*) from public.edl_jetons where edl_id = '${edl}' and jeton_hash = '${createHash('sha256').update(lien.split('/').pop()!).digest('hex')}'`)).toBe('1');
 
+  // Le lien se transmet directement : WhatsApp, SMS, e-mail ou copie.
+  await expect(page.getByTestId('partage-whatsapp')).toHaveAttribute('href', /^https:\/\/wa\.me\/\d*\?text=Bonjour/);
+  await expect(page.getByTestId('partage-sms')).toHaveAttribute('href', /^sms:/);
+  await expect(page.getByTestId('partage-courriel')).toHaveAttribute('href', /^mailto:hugo\.marty%40constatio\.test\?subject=/);
+  await expect(page.getByTestId('partage-copier')).toBeVisible();
   // Demander un second lien n'annule pas le premier : celui qu'on vient d'envoyer reste valable.
   await locataire.getByTestId('creer-lien').click();
   await expect(page.getByTestId('lien-signature')).not.toHaveText(lien);
