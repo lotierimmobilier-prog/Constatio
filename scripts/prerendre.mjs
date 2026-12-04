@@ -11,6 +11,15 @@ globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem
 // Les prix sont ceux de l'administration, lus dans la base au moment de construire le site.
 // Base injoignable : on garde les derniers prix connus (src/lib/tarifs.ts), sans faire échouer la mise en ligne.
 const env = Object.fromEntries(['.env.production', '.env.production.local'].filter((f) => existsSync(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n').map((l) => /^([A-Z_]+)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]])));
+
+// Réglage du comptage des robots (public/visite-robot.php) : où signaler une visite. Valeurs publiques,
+// les mêmes que celles du site ; le fichier n'est tout de même pas servi (voir .htaccess).
+{
+  const { writeFileSync: ecrire } = await import('node:fs');
+  const base = env.DEV_PROXY_REST || (env.VITE_SUPABASE_URL ? `${env.VITE_SUPABASE_URL}/rest/v1` : '');
+  const php = (v) => `'${String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  ecrire('dist/visite-robot.conf.php', `<?php\nreturn ['url' => ${php(base)}, 'cle' => ${php(env.VITE_SUPABASE_ANON_KEY)}];\n`);
+}
 let tarifs = null;
 try {
   // En local, l'adresse du site sert de relais vers la base ; à la construction, on vise la base directement.

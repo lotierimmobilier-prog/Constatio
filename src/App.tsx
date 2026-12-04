@@ -19,6 +19,7 @@ import { AdminCompte, AdminComptes } from './pages/admin/AdminComptes';
 import { AdminTarifs } from './pages/admin/AdminTarifs';
 import { AdminSignabail } from './pages/admin/AdminSignabail';
 import { AdminJournal } from './pages/admin/AdminJournal';
+import { AdminRobots } from './pages/admin/AdminRobots';
 import { AdminReglages } from './pages/admin/AdminReglages';
 import { TableauDeBord } from './pages/app/TableauDeBord';
 import { Compte } from './pages/app/Compte';
@@ -98,6 +99,7 @@ export function App() {
         <Route path="comptes/:id" element={<AdminCompte />} />
         <Route path="tarifs" element={<AdminTarifs />} />
         <Route path="signabail" element={<AdminSignabail />} />
+        <Route path="robots" element={<AdminRobots />} />
         <Route path="journal" element={<AdminJournal />} />
         <Route path="reglages" element={<AdminReglages />} />
       </Route>

@@ -1,8 +1,25 @@
-# Application à page unique : toute adresse qui n'est pas un fichier publié
-# (guides, images, plan du site) est servie par index.html.
 <IfModule mod_rewrite.c>
   RewriteEngine On
+
+  # Statistiques des robots (administration → Robots et IA).
+  # Un robot ne lance pas le code des pages : pour le compter, les visiteurs dont la
+  # signature ressemble à celle d'un robot — et eux seuls — reçoivent leur page par
+  # visite-robot.php, qui sert le même contenu puis incrémente un compteur.
+  # Les images, le code et les polices ne passent jamais par là.
+  RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
+  RewriteCond %{HTTP_USER_AGENT} (bot|crawl|spider|slurp|GPT|Claude|anthropic|Perplexity|Mistral|cohere|Gemini|Vertex|omgili|meta-external|facebookexternalhit|WhatsApp|Google-InspectionTool|GoogleOther|BingPreview|Qwant|Sogou|Screaming|Pingdom|Lighthouse|HeadlessChrome|python-requests|Scrapy|Go-http-client|node-fetch|axios|curl/|pg_net) [NC]
+  RewriteCond %{REQUEST_URI} !\.(js|mjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|json|webmanifest|pdf|php|mp4|webm)$ [NC]
+  RewriteCond %{DOCUMENT_ROOT}/visite-robot.php -f
+  RewriteRule ^ /visite-robot.php [L]
+
+  # Application à page unique : toute adresse qui n'est pas un fichier publié
+  # (guides, images, plan du site) est servie par index.html.
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^ /index.html [L]
 </IfModule>
+
+# Le réglage du comptage ne se lit pas depuis l'extérieur.
+<Files "visite-robot.conf.php">
+  Require all denied
+</Files>

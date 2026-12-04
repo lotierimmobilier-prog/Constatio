@@ -135,3 +135,61 @@ test('le super administrateur suit les comptes, offre des crédits, règle les t
   await expect(page.getByText(`${client} · administrateur`)).toHaveCount(0);
   expect(sql(`select count(*) from public.administrateurs a join auth.users u on u.id = a.user_id where u.email = '${client}'`)).toBe('0');
 });
+
+test('robots et IA : visites comptées, quatre périodes, détail par robot', async ({ page }) => {
+  // Comme le site le fait pour chaque page servie à un robot (appel public, sans compte)…
+  const visite = (agent: string, chemin: string, fois = 1) => { for (let i = 0; i < fois; i++) sql(`set role anon; select public.visite_robot('${agent}', '${chemin}')`); };
+  sql('delete from public.visites_robots');
+  visite('Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)', '/', 3);
+  visite('Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)', '/guides/', 2);
+  visite('Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)', '/guides/', 1);
+  visite('Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', '/', 4);
+  visite('WhatsApp/2.23', '/signer/abc', 1);
+  // …une personne n'est pas comptée.
+  visite('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1', '/', 1);
+  // Des visites plus anciennes, pour les grandes périodes.
+  sql(`insert into public.visites_robots (jour, robot, operateur, famille, usage, chemin, nombre) values
+        (current_date - 20, 'PerplexityBot', 'Perplexity', 'ia', 'recherche', '/cgv/', 6),
+        (current_date - 60, 'Googlebot', 'Google', 'moteur', null, '/', 10),
+        (current_date - 200, 'Bingbot', 'Microsoft', 'moteur', null, '/', 30)`);
+
+  await page.goto('/connexion');
+  await page.getByLabel('Adresse e-mail').fill(admin);
+  await page.getByLabel('Mot de passe').fill(MDP);
+  await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  await expect(page).toHaveURL(/\/(app|admin)/);
+  await page.goto('/admin');
+  await page.getByRole('link', { name: 'Robots et IA' }).click();
+  const chiffres = page.getByTestId('robots-chiffres');
+  const total = chiffres.locator('div').filter({ hasText: 'Toutes visites de robots' }).locator('dd').first();
+
+  // 30 jours par défaut : 11 d'aujourd'hui + 6 d'il y a vingt jours.
+  await expect(total).toHaveText('17');
+  await expect(chiffres.locator('div').filter({ hasText: 'Assistants IA' }).locator('dd').first()).toHaveText('12');
+  await expect(page.getByTestId('robots-usages')).toContainText('À la demande d’un utilisateur');
+  await expect(page.getByTestId('robots-operateurs')).toContainText('OpenAI');
+  await expect(page.getByTestId('robots-operateurs')).toContainText('Perplexity');
+  const table = page.getByTestId('robots-table');
+  await expect(table.getByRole('row').filter({ hasText: 'GPTBot' })).toContainText('OpenAI');
+  await expect(table.getByRole('row').filter({ hasText: 'ChatGPT-User' })).toContainText('à la demande');
+  await expect(table.getByRole('row').filter({ hasText: 'WhatsApp' })).toContainText('Aperçus');
+  await expect(page.getByText('Pages les plus lues par les IA')).toBeVisible();
+  // Le détail d'une barre s'affiche quand on la désigne.
+  await page.getByTestId('robots-graphique').getByRole('button').last().click();
+  await expect(page.getByTestId('robots-detail')).toContainText('11 visites');
+  await photo(page, '25-admin-robots');
+
+  await page.getByTestId('periode-7').click();
+  await expect(total).toHaveText('11');
+  await page.getByTestId('periode-90').click();
+  await expect(total).toHaveText('27');
+  await expect(page.getByRole('heading', { name: 'Visites par semaine' })).toBeVisible();
+  await page.getByTestId('periode-365').click();
+  await expect(total).toHaveText('57');
+  await expect(page.getByRole('heading', { name: 'Visites par mois' })).toBeVisible();
+  await expect(table.getByRole('row').filter({ hasText: 'Bingbot' })).toContainText('30');
+  // Rien ne dépasse sur un téléphone.
+  await page.setViewportSize({ width: 375, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  sql('delete from public.visites_robots');
+});
