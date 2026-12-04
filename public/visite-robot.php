@@ -42,9 +42,10 @@ $types = [
     'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'ico' => 'image/x-icon', 'pdf' => 'application/pdf', 'woff2' => 'font/woff2',
 ];
 // DIAGNOSTIC TEMPORAIRE (branche d'aperçu seulement) : dit pourquoi le comptage ne part pas.
-if (strpos((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 'diag-constatio') !== false) {
+if (strpos((string) ($_SERVER['REQUEST_URI'] ?? ''), 'diag-constatio') !== false) {
     $r = @include __DIR__ . '/visite-robot.conf.php';
     header('Content-Type: text/plain; charset=utf-8');
+    echo 'agent=' . ($_SERVER['HTTP_USER_AGENT'] ?? '(aucun)') . "\n";
     echo 'php=' . PHP_VERSION . ' sapi=' . PHP_SAPI . "\n";
     echo 'conf=' . (is_array($r) ? 'ok url=' . ($r['url'] ?? '') . ' cle=' . strlen((string) ($r['cle'] ?? '')) . 'c' : 'absente') . "\n";
     echo 'curl=' . (function_exists('curl_init') ? 'oui' : 'non') . ' litespeed_finish=' . (function_exists('litespeed_finish_request') ? 'oui' : 'non') . ' fastcgi_finish=' . (function_exists('fastcgi_finish_request') ? 'oui' : 'non') . "\n";
