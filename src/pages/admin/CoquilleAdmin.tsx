@@ -10,6 +10,7 @@ const MENU: { vers: string; libelle: string; fin?: boolean; superSeul?: boolean 
   { vers: '/admin/comptes', libelle: 'Comptes' },
   { vers: '/admin/tarifs', libelle: 'Tarifs' },
   { vers: '/admin/signabail', libelle: 'Signabail' },
+  { vers: '/admin/robots', libelle: 'Robots et IA' },
   { vers: '/admin/journal', libelle: 'Journal' },
   { vers: '/admin/reglages', libelle: 'Réglages', superSeul: true },
 ];
