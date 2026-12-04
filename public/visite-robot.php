@@ -41,6 +41,22 @@ $types = [
     'js' => 'text/javascript; charset=utf-8', 'svg' => 'image/svg+xml', 'png' => 'image/png', 'jpg' => 'image/jpeg',
     'jpeg' => 'image/jpeg', 'webp' => 'image/webp', 'ico' => 'image/x-icon', 'pdf' => 'application/pdf', 'woff2' => 'font/woff2',
 ];
+// DIAGNOSTIC TEMPORAIRE (branche d'aperçu seulement) : dit pourquoi le comptage ne part pas.
+if (strpos((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 'diag-constatio') !== false) {
+    $r = @include __DIR__ . '/visite-robot.conf.php';
+    header('Content-Type: text/plain; charset=utf-8');
+    echo 'php=' . PHP_VERSION . ' sapi=' . PHP_SAPI . "\n";
+    echo 'conf=' . (is_array($r) ? 'ok url=' . ($r['url'] ?? '') . ' cle=' . strlen((string) ($r['cle'] ?? '')) . 'c' : 'absente') . "\n";
+    echo 'curl=' . (function_exists('curl_init') ? 'oui' : 'non') . ' litespeed_finish=' . (function_exists('litespeed_finish_request') ? 'oui' : 'non') . ' fastcgi_finish=' . (function_exists('fastcgi_finish_request') ? 'oui' : 'non') . "\n";
+    if (is_array($r) && function_exists('curl_init')) {
+        $c = curl_init(rtrim($r['url'], '/') . '/rpc/visite_robot');
+        curl_setopt_array($c, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode(['p_agent' => 'Mozilla/5.0 (compatible; GPTBot/1.2) diag', 'p_chemin' => '/essai-diag']),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'apikey: ' . $r['cle'], 'Authorization: Bearer ' . $r['cle']], CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 4, CURLOPT_TIMEOUT => 6]);
+        $corps = curl_exec($c);
+        echo 'http=' . curl_getinfo($c, CURLINFO_HTTP_CODE) . ' erreur=' . curl_error($c) . ' duree=' . round(curl_getinfo($c, CURLINFO_TOTAL_TIME), 2) . "s corps=" . substr((string) $corps, 0, 200) . "\n";
+    }
+    exit;
+}
 $extension = strtolower(pathinfo($fichier, PATHINFO_EXTENSION));
 header('Content-Type: ' . ($types[$extension] ?? 'application/octet-stream'));
 header('Content-Length: ' . filesize($fichier));
