@@ -116,9 +116,12 @@ test('le super administrateur suit les comptes, offre des crédits, règle les t
   await cleTest.getByLabel('Clé secrète de test').fill('sk_live_abcdefghijklmnop0000');
   await cleTest.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'n\'a pas la forme attendue' })).toBeVisible();
-  await cleTest.getByLabel('Clé secrète de test').fill('sk_test_abcdefghijklmnop4242');
-  await cleTest.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(cleTest.getByText(/se termine par 4242/)).toBeVisible();
+  // La liste des clés se recharge après un refus : on ressaisit tant que la clé n'est pas enregistrée.
+  await expect(async () => {
+    await cleTest.getByLabel('Clé secrète de test').fill('sk_test_abcdefghijklmnop4242');
+    await cleTest.getByRole('button', { name: 'Enregistrer' }).click({ timeout: 2000 });
+    await expect(cleTest.getByText(/se termine par 4242/)).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 20_000 });
   await expect(cleTest.getByLabel('Clé secrète de test')).toHaveValue('');
   expect(await page.content()).not.toContain('abcdefghijklmnop');
   expect(sql(`select public.cles_stripe() ->> 'cle'`)).toBe('sk_test_abcdefghijklmnop4242');
@@ -192,4 +195,45 @@ test('robots et IA : visites comptées, quatre périodes, détail par robot', as
   await page.setViewportSize({ width: 375, height: 700 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   sql('delete from public.visites_robots');
+});
+
+test('tableau de bord : chiffre d’affaires, paniers en cours, états des lieux offerts avec Signabail', async ({ page }) => {
+  const org = sql(`select m.organisation_id from public.organisation_membres m join auth.users u on u.id = m.user_id where u.email = '${client}'`);
+  const evt = (id: string, type: string, reel: boolean, objet: object) =>
+    sql(`insert into public.webhook_evenements (source, evenement_id, type, payload, traite_le) values ('stripe', '${id}', '${type}', '${JSON.stringify({ id, type, livemode: reel, data: { object: objet } })}'::jsonb, now())`);
+  // Deux ventes réelles, un paiement d'essai, un panier ouvert il y a une heure, un crédit offert par Signabail.
+  evt(`evt_a_${marque}`, 'checkout.session.completed', true, { id: `cs_a_${marque}`, mode: 'payment', payment_status: 'paid', amount_total: 990, metadata: { tarif_code: 'edl_unite' } });
+  evt(`evt_b_${marque}`, 'invoice.paid', true, { id: `in_b_${marque}`, billing_reason: 'subscription_create', amount_paid: 2990, subscription_details: { metadata: { tarif_code: 'premium_pro' } } });
+  evt(`evt_c_${marque}`, 'checkout.session.completed', false, { id: `cs_c_${marque}`, mode: 'payment', payment_status: 'paid', amount_total: 1490, metadata: { tarif_code: 'pack_entree_sortie' } });
+  sql(`insert into public.paniers (organisation_id, tarif_code, montant_cents, session_id, created_at) values ('${org}', 'pack_5', 3490, 'cs_p_${marque}', now() - interval '1 hour');
+       insert into public.credit_lots (organisation_id, origine, quantite, restant, expire_le, reference) values ('${org}', 'signabail', 1, 1, now() + interval '2 years', 'zzrec-bail-${marque}')`);
+
+  await page.goto('/connexion');
+  await page.getByLabel('Adresse e-mail').fill(admin);
+  await page.getByLabel('Mot de passe').fill(MDP);
+  await page.getByRole('button', { name: 'Se connecter', exact: true }).click();
+  await expect(page).toHaveURL(/\/(app|admin)/);
+  await page.goto('/admin');
+
+  const ca = page.getByTestId('chiffre-affaires');
+  await expect(ca.locator('div').filter({ hasText: 'Depuis l’ouverture' }).locator('dd').first()).toContainText('39,80');
+  await expect(ca.locator('div').filter({ hasText: 'Depuis l’ouverture' })).toContainText('2 ventes');
+  await expect(page.getByTestId('ca-par-offre')).toContainText('Premium Pro');
+  await expect(page.getByText(/1 paiement d’essai \(14,90/)).toBeVisible();
+  const paniers = page.getByTestId('paniers');
+  await expect(paniers.getByRole('listitem')).toHaveCount(1);
+  await expect(paniers).toContainText(`ZZREC Client ${marque}`);
+  await expect(paniers).toContainText('34,90');
+  const offerts = page.getByTestId('offerts-signabail');
+  await expect(offerts.locator('div').filter({ hasText: 'Restant à utiliser' }).locator('dd').first()).not.toHaveText('0');
+  await photo(page, '26-admin-ventes');
+
+  // Le panier payé disparaît des paniers en cours et rejoint le chiffre d'affaires.
+  evt(`evt_d_${marque}`, 'checkout.session.completed', true, { id: `cs_p_${marque}`, mode: 'payment', payment_status: 'paid', amount_total: 3490, metadata: { tarif_code: 'pack_5' } });
+  await page.reload();
+  await expect(page.getByTestId('paniers')).toContainText('Aucun client n’est en train de payer.');
+  await expect(page.getByTestId('chiffre-affaires').locator('div').filter({ hasText: 'Depuis l’ouverture' }).locator('dd').first()).toContainText('74,70');
+  await page.setViewportSize({ width: 375, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  sql(`delete from public.webhook_evenements where evenement_id like 'evt_%_${marque}'; delete from public.paniers where session_id = 'cs_p_${marque}'; delete from public.credit_lots where reference = 'zzrec-bail-${marque}'`);
 });

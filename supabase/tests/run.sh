@@ -18,3 +18,4 @@ psql -U postgres -d "$DB" < tests/02_quittancio.sql 2>&1 | sed 's/^psql:<stdin>:
 psql -U postgres -d "$DB" < tests/04_signabail_retour.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'
 psql -U postgres -d "$DB" < tests/03_dates.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'
 psql -U postgres -d "$DB" < tests/05_robots.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'
+psql -U postgres -d "$DB" < tests/06_ventes.sql 2>&1 | sed 's/^psql:<stdin>:[0-9]*: //'

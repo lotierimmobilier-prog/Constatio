@@ -33,6 +33,18 @@ async function stripe(cle: string, chemin: string, corps: URLSearchParams): Prom
   return reponse;
 }
 
+/**
+ * Garde la trace d'une page de paiement ouverte, pour le suivi des paniers dans l'administration.
+ * Jamais bloquant : si la trace échoue, le client paie quand même.
+ */
+async function noterPanier(service: { rpc: (f: string, p: Record<string, unknown>) => PromiseLike<{ error: { message: string } | null }> }, p: { org: string; tarif: string; montant: number; session?: string; essai: boolean; edl?: string }) {
+  if (!p.session) return;
+  try {
+    const r = await service.rpc('panier_ouvrir', { p_org: p.org, p_tarif: p.tarif, p_montant: p.montant, p_session: p.session, p_essai: p.essai, p_edl: p.edl ?? null });
+    if (r.error) console.error('paiement : panier non noté', r.error.message);
+  } catch (e) { console.error('paiement : panier non noté', e); }
+}
+
 Deno.serve(async (requete) => {
   if (requete.method === 'OPTIONS') return new Response(null, { headers: ENTETES });
   if (requete.method !== 'POST') return json(405, { statut: 'refuse', motif: 'methode' });
@@ -77,6 +89,7 @@ Deno.serve(async (requete) => {
       }
       const s = await stripe(cle!, '/v1/checkout/sessions', corpsCommande({ tarif, organisationId: org, email: qui.user.email ?? null, client: connu, origine: ORIGINE }));
       if (!s.url) throw new Error('Stripe : page de paiement sans adresse');
+      await noterPanier(service, { org, tarif: tarif.code, montant: tarif.montant_cents, session: s.id, essai: modeTest });
       return json(200, { statut: 'ok', url: s.url, essai: modeTest });
     }
     if (corps.action === 'commander_signature') {
@@ -91,6 +104,7 @@ Deno.serve(async (requete) => {
       if (!tarif?.actif || tarif.montant_cents <= 0) throw new Refus(400, 'tarif');
       const s = await stripe(cle!, '/v1/checkout/sessions', corpsCommande({ tarif, organisationId: org, email: qui.user.email ?? null, client: connu, origine: ORIGINE, edlId: edl.id }));
       if (!s.url) throw new Error('Stripe : page de paiement sans adresse');
+      await noterPanier(service, { org, tarif: tarif.code, montant: tarif.montant_cents, session: s.id, essai: modeTest, edl: edl.id });
       return json(200, { statut: 'ok', url: s.url, essai: modeTest });
     }
     throw new Refus(400, 'demande');
